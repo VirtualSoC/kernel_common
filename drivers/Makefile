@@ -14,7 +14,7 @@ endif
 obj-y				+= cache/
 obj-y				+= irqchip/
 obj-y				+= bus/
-obj-y 				+= direct_express/
+obj-y 				+= teleport_express/
 
 obj-$(CONFIG_GENERIC_PHY)	+= phy/
 

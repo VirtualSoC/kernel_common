@@ -1,0 +1,162 @@
+#ifndef _LINUX_TELEPORT_EXPRESS_H
+#define _LINUX_TELEPORT_EXPRESS_H
+
+#include <linux/kernel.h>
+#include <asm/compat.h>
+
+#include <linux/types.h>
+
+#include <linux/module.h>
+#include <linux/kmod.h>
+
+// typedef struct {
+// 	u64 device_id;
+// 	u64 thread_id;
+// 	u64 unique_id;
+
+// 	u32 is_close;
+// 	u32 ref_counter;
+
+// 	int cpy_loc;
+// 	u64 cpy_size[5];
+// 	u64 cpy_time[5];
+// 	u64 cpy_size_all;
+// 	u64 cpy_time_all;
+// 	u64 mem_avg_speed;
+
+// 	int host_cpy_loc;
+// 	u64 host_cpy_size[5];
+// 	u64 host_cpy_time[5];
+// 	u64 host_cpy_size_all;
+// 	u64 host_cpy_time_all;
+// 	u64 host_mem_avg_speed;
+
+// 	// volatile int32_t should_sync;
+// 	// //下面这几个参数都是用于计算时延的
+
+// } Express_Dev;
+
+#define USER_DATA_TYPE 0
+#define CACHE_DATA_TYPE 1
+
+//kmalloc生成地址
+#define KERNEL_DATA_TYPE 2
+
+//包括vmalloc生成地址，内核栈地址，全局静态变量地址
+#define VKERNEL_DATA_TYPE 3
+
+#define KERNEL_SAVE_DATA_TYPE 4
+
+#ifdef STD_DEBUG_LOG
+#define express_printf(...) printk(__VA_ARGS__)
+#else
+#define express_printf(...)
+#endif
+
+#define GET_DEVICE_ID(id) ((id) >> 32)
+#define GET_FUN_ID(id) ((id)&0xffffff)
+
+#define FUN_NEED_SYNC(id) (((id) >> 24) & 0x1)
+#define FUN_HAS_HOST_SYNC(id) (((id) >> 24) & 0x2)
+
+#define SYNC_FUN_ID(id) ((u64)(1L << 24) | id)
+
+#define DEVICE_FUN_ID(device_id, id) (((u64)device_id << 32) | id)
+
+
+#define EXPRESS_CTRL_DEVICE_ID ((u64)0)
+#define EXPRESS_CTRL_FUN_ID ((u64)0)
+
+#define EXPRESS_ANY_DEVICE_ID ((u64)0)
+
+#define EXPRESS_TOUCHSCREEN_DEVICE_ID ((u64)3)
+#define EXPRESS_KEYBOARD_DEVICE_ID ((u64)4)
+
+
+#define EXPRESS_TERMINATE_FUN_ID (0)
+
+#define EXPRESS_REGISTER_BUFFER_FUN_ID ((u64)999999)
+#define EXPRESS_IRQ_FUN_ID ((u64)1000000)
+#define EXPRESS_GET_PROP_FUN_ID ((u64)1000001)
+
+
+
+
+// #define FUN_NEED_SAVE(id) (((id) >> 24) & 0x2)
+// #define FUN_NEED_SPEED(id) (((id) >> 24) & 0x4)
+// #define FUN_HAS_RETURN(id) (((id) >> 24) & 0x8)
+
+struct Express_Status_Info;
+
+typedef struct Express_Dev {
+	int device_id;
+	int type;
+	const char *name;
+	void (*probe)(void);
+	void (*remove)(void);
+	
+	void (*ack_handle)(struct Express_Status_Info *info);
+
+	void (*irq_handle)(struct Express_Status_Info *info, int buf_index, int buf_len, void *private_data);
+} Express_Dev;
+
+typedef struct Express_Status_Info {
+	int cpy_loc;
+	u64 cpy_size[5];
+	u64 cpy_time[5];
+	u64 cpy_size_all;
+	u64 cpy_time_all;
+	u64 mem_avg_speed;
+
+	int host_cpy_loc;
+	u64 host_cpy_size[5];
+	u64 host_cpy_time[5];
+	u64 host_cpy_size_all;
+	u64 host_cpy_time_all;
+	u64 host_mem_avg_speed;
+
+	u64 unique_id;
+
+	const Express_Dev *dev;
+
+} Express_Status_Info;
+
+int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
+				     size_t len, int data_type);
+
+void express_status_info_init(Express_Status_Info *info);
+
+int get_teleport_input_device_prop(Express_Status_Info *info, char *prop_buf,
+				   size_t len, int data_type);
+
+int register_teleport_DMA_buffer(Express_Status_Info *info, char *buf, size_t len,
+			      int data_type);
+
+int release_teleport_DMA_buffer(char *buf, size_t len, int data_type);
+
+int register_teleport_irq(Express_Status_Info *info, void *private_data);
+
+void register_buffer_sync(void);
+
+// int64_t send_to_host_with_user_data(Express_Dev *dev, char __user *buf, size_t len);
+
+// int64_t send_to_host_with_kernel_data(Express_Dev *dev, char *buf, size_t len);
+
+// int64_t recv_from_host_with_user_data(Express_Dev *dev, char __user *buf, size_t len);
+
+// int64_t recv_from_host_with_kernel_data(Express_Dev *dev, char *buf, size_t len);
+
+// int64_t prepare_for_waitting_data(Express_Dev *dev, char *buf, size_t len);
+
+int register_express_driver(struct Express_Dev *drv);
+void unregister_express_driver(struct Express_Dev *drv);
+
+/* module_express_driver() - Helper macro for drivers that don't do
+ * anything special in module init/exit.  This eliminates a lot of
+ * boilerplate.  Each module may only use this macro once, and
+ * calling it replaces module_init() and module_exit()
+ */
+#define module_express_driver(__express_driver)                                \
+	module_driver(__express_driver, register_express_driver,               \
+		      unregister_express_driver)
+#endif /* _LINUX_TELEPORT_EXPRESS_H */
