@@ -186,7 +186,7 @@ static ssize_t express_cdev_write(struct file *filp, const char __user *buf,
 
 	__get_user(invoke_id, (u64 __user *)buf);
 
-	if (file_info->device_id == 0 && GET_DEVICE_ID(invoke_id) != 0) {
+	if (file_info->device_id == 0) {
 		file_info->device_id = GET_DEVICE_ID(invoke_id);
 	} else if (file_info->device_id != GET_DEVICE_ID(invoke_id) ||
 		   // file_info->thread_id != ((u64)current->pid) ||
@@ -222,8 +222,14 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 	u64 t_buf[2];
 	int err = 0;
 
-	if (info == NULL || info->device_id == 0) {
+	if (info == NULL) {
 		return -EFAULT;
+	}
+
+	if(info->device_id == 0)
+	{
+		kfree(info);
+		return 0;
 	}
 
 	t_buf[0] = DEVICE_FUN_ID(info->device_id, EXPRESS_TERMINATE_FUN_ID);
