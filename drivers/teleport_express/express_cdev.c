@@ -244,56 +244,6 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 	filp->private_data = NULL;
 
 	return err;
-
-	// Teleport_Express_Flag_Buf *flag_buf =
-	// 	kmem_cache_alloc(flag_buf_cache, GFP_KERNEL);
-
-	// // kmalloc(sizeof(Teleport_Express_Flag_Buf), GFP_KERNEL);
-
-	// if (flag_buf == NULL) {
-	// 	express_printf(DEBUG_HEAD "kmem_cache_alloc error\n");
-	// 	return -EFAULT;
-	// }
-
-	// // printk("ret_buf %llu\n",(u64)ret_buf);
-	// memset(flag_buf, 0, sizeof(Teleport_Express_Flag_Buf));
-	// //单独将id数据和flag放在一起
-	// //这里单独用一个ret_buf来保存id和flag是因为，ack函数是在中断处理函数中，没有进程上下文，
-	// //根据地址无法确定用户空间所处的页面，因此只能放到内核空间中，这样能够直接获得flag，从而进行设置
-
-	// flag_buf->touch = 0;
-
-	// flag_buf->dev_info = info;
-	// atomic_add(1, &(info->ref_counter));
-
-	// express_printf("file close now %llu %llu %llu %lx", (u64)current->pid,
-	// 	       info->thread_id, (u64)current->tgid, info);
-
-	// //内核态时pid就是线程id，而不是process id,tgid is process_id
-	// flag_buf->thread_id = (u64)current->pid;
-	// flag_buf->process_id = (u64)current->tgid;
-	// flag_buf->unique_id = info->unique_id;
-
-	// flag_buf->para_data[0].data = flag_buf;
-	// flag_buf->para_data[0].data_len = sizeof(Teleport_Express_Flag_Buf);
-	// flag_buf->para_data[0].is_kernel = 1;
-
-	// flag_buf->id = invoke_id;
-	// flag_buf->para_num = 0;
-
-	// int64_t err = fill_pages_sgs(flag_buf);
-	// if (err != 0) {
-	// 	return err;
-	// }
-	// //通道关闭的终结调用不能是同步的，不然假如出现啥问题导致阻塞，会直接导致系统崩溃
-	// flag_buf->need_sync = 0;
-	// err = send_to_host(flag_buf);
-
-	// info->is_close = 1;
-
-	// filp->private_data = NULL;
-
-	// return err;
 }
 
 /**
@@ -393,5 +343,6 @@ static const struct Express_Dev express_cdev_driver = {
 };
 
 module_express_driver(express_cdev_driver);
+MODULE_AUTHOR("gaodi<gaodi.sec@qq.com>");
 MODULE_DESCRIPTION("express chardev driver");
 MODULE_LICENSE("GPL");
