@@ -78,6 +78,7 @@
 #define EXPRESS_REGISTER_BUFFER_FUN_ID ((u64)999999)
 #define EXPRESS_IRQ_FUN_ID ((u64)1000000)
 #define EXPRESS_GET_PROP_FUN_ID ((u64)1000001)
+#define EXPRESS_RELEASE_IRQ_FUN_ID ((u64)1000002)
 
 
 
@@ -101,6 +102,11 @@ typedef struct Express_Dev {
 } Express_Dev;
 
 typedef struct Express_Status_Info {
+
+	bool irq_enable;
+
+	int irq_cnt;
+
 	int cpy_loc;
 	u64 cpy_size[5];
 	u64 cpy_time[5];
@@ -136,6 +142,8 @@ int release_teleport_DMA_buffer(char *buf, size_t len, int data_type);
 
 int register_teleport_irq(Express_Status_Info *info, void *private_data);
 
+int release_all_teleport_irq(Express_Status_Info *info, void *private_data);
+
 void register_buffer_sync(void);
 
 // int64_t send_to_host_with_user_data(Express_Dev *dev, char __user *buf, size_t len);
@@ -148,8 +156,8 @@ void register_buffer_sync(void);
 
 // int64_t prepare_for_waitting_data(Express_Dev *dev, char *buf, size_t len);
 
-int register_express_driver(struct Express_Dev *drv);
-void unregister_express_driver(struct Express_Dev *drv);
+int register_express_driver(const struct Express_Dev *drv);
+void unregister_express_driver(const struct Express_Dev *drv);
 
 /* module_express_driver() - Helper macro for drivers that don't do
  * anything special in module init/exit.  This eliminates a lot of
