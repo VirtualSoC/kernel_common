@@ -13,6 +13,8 @@
 #include <linux/input.h>
 #include <linux/input/mt.h>
 
+#include <linux/delay.h>
+
 #include <linux/slab.h>
 
 #define DEBUG_HEAD "express_touchscreen "
@@ -29,7 +31,6 @@ typedef struct Touchscreen_Data {
 	int touch_y[10];
 	int is_touched[10];
 	int touch_cnt;
-	Touchscreen_Prop prop;
 } __attribute__((packed, aligned(4))) Touchscreen_Data;
 
 typedef struct Touchscreen_Dev_Info {
@@ -49,20 +50,38 @@ static const struct Express_Dev express_touchscreen_driver;
 
 static int express_touchscreen_open(struct input_dev *dev)
 {
-	// struct wacom_i2c *wac_i2c = input_get_drvdata(dev);
-	// struct i2c_client *client = wac_i2c->client;
+	int sleep_cnt = 0;
+	if (static_dev_info.status_info.irq_enable) {
+		return 0;
+	}
 
-	// enable_irq(client->irq);
+	static_dev_info.status_info.irq_enable = true;
+	while (atomic_cmpxchg((atomic_t *)&(static_dev_info.status_info.irq_cnt),
+			      0, 1) != 0 &&
+	       sleep_cnt < 1000) {
+		msleep(10);
+		sleep_cnt++;
+	}
+
+	printk("open touchscreen %d sleep_cnt %d",
+	       static_dev_info.status_info.irq_cnt, sleep_cnt);
+	if (sleep_cnt >= 1000) {
+		return -EFAULT;
+	}
+
+	register_teleport_irq(&(static_dev_info.status_info), NULL);
 
 	return 0;
 }
 
 static void express_touchscreen_close(struct input_dev *dev)
 {
-	// struct wacom_i2c *wac_i2c = input_get_drvdata(dev);
-	// struct i2c_client *client = wac_i2c->client;
-
-	// disable_irq(client->irq);
+	if (!static_dev_info.status_info.irq_enable) {
+		return;
+	}
+	static_dev_info.status_info.irq_enable = false;
+	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
+	printk("close touchscreen %d", static_dev_info.status_info.irq_cnt);
 }
 
 /**
@@ -105,10 +124,13 @@ static void express_touchscreen_init(void)
 
 	// input->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
 
-	printk(DEBUG_HEAD "width %d height %d", static_prop.width, static_prop.height);
+	printk(DEBUG_HEAD "width %d height %d", static_prop.width,
+	       static_prop.height);
 
-	input_set_abs_params(input, ABS_MT_POSITION_X, 0, static_prop.width, 0, 0);
-	input_set_abs_params(input, ABS_MT_POSITION_Y, 0, static_prop.height, 0, 0);
+	input_set_abs_params(input, ABS_MT_POSITION_X, 0, static_prop.width, 0,
+			     0);
+	input_set_abs_params(input, ABS_MT_POSITION_Y, 0, static_prop.height, 0,
+			     0);
 
 	// input_set_abs_params(input, ABS_X, 0, static_prop.width, 0, 0);
 	// input_set_abs_params(input, ABS_Y, 0, static_prop.height, 0, 0);
@@ -128,14 +150,21 @@ static void express_touchscreen_init(void)
 				     (char *)static_dev_info.data,
 				     sizeof(Touchscreen_Data),
 				     KERNEL_DATA_TYPE);
-
-	register_teleport_irq(&(static_dev_info.status_info), NULL);
 }
 
 static void express_touchscreen_remove(void)
 {
-	// input_unregister_device(input_dev);
-	// input_free_device(input_dev);
+	input_unregister_device(static_dev_info.input);
+	input_free_device(static_dev_info.input);
+
+	release_teleport_DMA_buffer((char *)static_dev_info.data,
+				    sizeof(Touchscreen_Data), KERNEL_DATA_TYPE);
+
+	kfree(static_dev_info.data);
+	static_dev_info.data = NULL;
+	static_dev_info.input = NULL;
+
+	printk(DEBUG_HEAD "express_keyboard_remove");
 }
 
 static void express_touchscreen_irq_handle(Express_Status_Info *info,
@@ -143,27 +172,31 @@ static void express_touchscreen_irq_handle(Express_Status_Info *info,
 					   void *private_data)
 {
 	int i = 0;
-	printk(DEBUG_HEAD
-	       "get touch data x %d y %d is_touched %d index %d buf_len %d",
-	       static_dev_info.data->touch_x[0],
-	       static_dev_info.data->touch_y[0],
-	       static_dev_info.data->is_touched[0], buf_index, buf_len);
+	// printk(DEBUG_HEAD
+	//        "get touch data x %d y %d is_touched %d index %d buf_len %d",
+	//        static_dev_info.data->touch_x[0],
+	//        static_dev_info.data->touch_y[0],
+	//        static_dev_info.data->is_touched[0], buf_index, buf_len);
+
+	if (!static_dev_info.status_info.irq_enable) {
+		return;
+	}
 
 	for (i = 0; i < static_dev_info.data->touch_cnt; i++) {
 		if (!static_dev_info.data->is_touched[i])
 			continue;
 
 		input_mt_slot(static_dev_info.input, i);
-		input_mt_report_slot_state(static_dev_info.input, MT_TOOL_FINGER, true);
+		input_mt_report_slot_state(static_dev_info.input,
+					   MT_TOOL_FINGER, true);
 		input_event(static_dev_info.input, EV_ABS, ABS_MT_POSITION_X,
-				static_dev_info.data->touch_x[i]);
+			    static_dev_info.data->touch_x[i]);
 		input_event(static_dev_info.input, EV_ABS, ABS_MT_POSITION_Y,
-				static_dev_info.data->touch_y[i]);
+			    static_dev_info.data->touch_y[i]);
 	}
 
 	input_mt_sync_frame(static_dev_info.input);
 	input_sync(static_dev_info.input);
-	
 
 	// input_report_key(static_dev_info.input, BTN_TOUCH,
 	// 		 static_dev_info.data->is_touched[0]);
@@ -189,5 +222,6 @@ static const struct Express_Dev express_touchscreen_driver = {
 };
 
 module_express_driver(express_touchscreen_driver);
+MODULE_AUTHOR("gaodi<gaodi.sec@qq.com>");
 MODULE_DESCRIPTION("express touchscreen driver");
 MODULE_LICENSE("GPL");
