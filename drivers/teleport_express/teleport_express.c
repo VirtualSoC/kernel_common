@@ -141,6 +141,8 @@ typedef struct {
 
 static Teleport_Express teleport_express_singleton;
 
+static struct device *teleport_express_device;
+
 static u32 host_mem_speed = 0;
 
 static void *null_ptr = &host_mem_speed;
@@ -1518,6 +1520,7 @@ static int teleport_express_probe(struct virtio_device *vdev)
 
 	vdev->priv = &teleport_express_singleton;
 	de->vdev = vdev;
+	teleport_express_device = &(vdev->dev);
 
 	//初始化virtio_queue
 	err = init_vqs(de);
@@ -1878,7 +1881,7 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 }
 EXPORT_SYMBOL(exchange_with_serialize_data);
 
-void express_status_info_init(Express_Status_Info *info)
+void express_status_info_init(Express_Status_Info *info, Express_Dev *dev_info)
 {
 	int i;
 
@@ -1905,6 +1908,9 @@ void express_status_info_init(Express_Status_Info *info)
 
 	info->irq_enable = false;
 
+	info->dev = dev_info;
+	info->unique_id = 0;
+
 	return;
 }
 EXPORT_SYMBOL(express_status_info_init);
@@ -1929,7 +1935,7 @@ int register_express_driver(const Express_Dev *dev)
 	}
 
 	if (dev != NULL && dev->probe != NULL) {
-		dev->probe();
+		dev->probe(teleport_express_device);
 	}
 	return 0;
 }
