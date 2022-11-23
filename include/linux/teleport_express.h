@@ -71,6 +71,8 @@
 
 #define EXPRESS_TOUCHSCREEN_DEVICE_ID ((u64)3)
 #define EXPRESS_KEYBOARD_DEVICE_ID ((u64)4)
+#define EXPRESS_BATTERY_DEVICE_ID ((u64)5)
+
 
 
 #define EXPRESS_TERMINATE_FUN_ID (0)
@@ -93,7 +95,7 @@ typedef struct Express_Dev {
 	int device_id;
 	int type;
 	const char *name;
-	void (*probe)(void);
+	void (*probe)(struct device *parent);
 	void (*remove)(void);
 	
 	void (*ack_handle)(struct Express_Status_Info *info);
@@ -130,7 +132,7 @@ typedef struct Express_Status_Info {
 int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 				     size_t len, int data_type);
 
-void express_status_info_init(Express_Status_Info *info);
+void express_status_info_init(Express_Status_Info *info, Express_Dev *dev_info);
 
 int get_teleport_input_device_prop(Express_Status_Info *info, char *prop_buf,
 				   size_t len, int data_type);

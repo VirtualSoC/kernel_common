@@ -51,7 +51,7 @@ static const struct Express_Dev express_cdev_driver;
 static int express_cdev_open(struct inode *inode, struct file *filp)
 {
 	Dev_File_Info *file_info = kmalloc(sizeof(Dev_File_Info), GFP_KERNEL);
-	express_status_info_init(&(file_info->status_info));
+	express_status_info_init(&(file_info->status_info), &express_cdev_driver);
 
 	express_printf(DEBUG_HEAD "file open by %d %d", current->pid,
 		       current->tgid);
@@ -62,7 +62,6 @@ static int express_cdev_open(struct inode *inode, struct file *filp)
 	file_info->should_free = 0;
 	file_info->ref_counter = 0;
 
-	file_info->status_info.dev = &express_cdev_driver;
 	file_info->status_info.unique_id = file_info->unique_id;
 
 	filp->private_data = (void *)file_info;
@@ -278,7 +277,7 @@ static struct file_operations fops = {
  * @brief 初始化用于对外提供交互的字符设备
  * 
  */
-static void express_cdev_init(void)
+static void express_cdev_init(struct device *parent)
 {
 	dev_t my_dev;
 	int major;

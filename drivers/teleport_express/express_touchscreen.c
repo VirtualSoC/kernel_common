@@ -88,17 +88,15 @@ static void express_touchscreen_close(struct input_dev *dev)
  * @brief 初始化用于对外提供交互的字符设备
  * 
  */
-static void express_touchscreen_init(void)
+static void express_touchscreen_init(struct device *parent)
 {
 	struct input_dev *input = input_allocate_device();
 	int err = -ENOMEM;
 
-	express_status_info_init(&(static_dev_info.status_info));
+	express_status_info_init(&(static_dev_info.status_info),
+				 &express_touchscreen_driver);
 
 	printk(DEBUG_HEAD "register device start");
-
-	static_dev_info.status_info.dev = &express_touchscreen_driver;
-	static_dev_info.status_info.unique_id = 0;
 
 	input->name = "Express Touchscreen";
 
