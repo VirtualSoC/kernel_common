@@ -7,6 +7,9 @@ obj-m += express_touchscreen.o
 
 obj-m += express_keyboard.o
 
+obj-m += express_battery.o
+
+
 
 KERNELDIR := ***
 
