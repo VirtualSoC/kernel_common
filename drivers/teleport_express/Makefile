@@ -9,6 +9,11 @@ obj-m += express_keyboard.o
 
 obj-m += express_battery.o
 
+# obj-m += express_wifi.o
+# obj-m += express_net.o
+
+obj-m += express_bridge.o
+
 
 
 KERNELDIR := ***
