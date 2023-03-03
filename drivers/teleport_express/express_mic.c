@@ -261,7 +261,7 @@ static const struct snd_pcm_ops snd_express_pcm_capture_ops = {
 	.page		= snd_pcm_get_vmalloc_page,
 };
 
-static int express_mic_probe(struct device *parent)
+static void express_mic_probe(struct device *parent)
 {
 	int ret;
 
@@ -274,7 +274,7 @@ static int express_mic_probe(struct device *parent)
 	if (!static_dev_info.dma_data)
 	{
 		printk("express mic dma_data alloc failed!");
-		return -ENOMEM;
+		return;
 	}
     mutex_init(&(static_dev_info.lock));
 	/* Numbrs steps from "Writing an ALSA Driver" by Takashi Iwai */
@@ -287,7 +287,7 @@ static int express_mic_probe(struct device *parent)
 			   SNDRV_DEFAULT_STR1, THIS_MODULE, 0, &static_dev_info.sc);
 	if (ret) {
 		printk("snd_card_new() failed with err %d\n", ret);
-		return -ENOMEM;
+		return;
 	}
 	/* (3) Create a main component */
     ret = snd_pcm_new(static_dev_info.sc, "Express PCM-In HDMI",
@@ -298,7 +298,7 @@ static int express_mic_probe(struct device *parent)
     if (ret) {
         printk("snd_pcm_new() failed for input with err %d\n",
                 ret);
-        return -ENOMEM;
+        return;
     }
 
     snd_pcm_set_ops(static_dev_info.sp, SNDRV_PCM_STREAM_CAPTURE,
@@ -322,7 +322,7 @@ static int express_mic_probe(struct device *parent)
 	ret = snd_card_register(static_dev_info.sc);
 	if (ret) {
 		printk("snd_card_register() failed with err %d\n", ret);
-        return -ENOMEM;
+        return;
 	}
 
 	register_teleport_DMA_buffer(&(static_dev_info.status_info),
@@ -334,7 +334,7 @@ static int express_mic_probe(struct device *parent)
 	register_teleport_irq(&(static_dev_info.status_info), NULL);
 
 	printk("express mic install ok");
-	return ret;
+	return;
 }
 
 static void express_mic_irq_handle(Express_Status_Info *info, int buf_index,
@@ -351,14 +351,14 @@ static void express_mic_irq_handle(Express_Status_Info *info, int buf_index,
 	return;
 }
 
-static int express_mic_remove(void)
+static void express_mic_remove(void)
 {
 	printk("express_mic_remove");
 	static_dev_info.status_info.irq_enable = false;
 	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
 
 	kfree(static_dev_info.dma_data);
-    return 0;
+    return;
 }
 
 static const struct Express_Dev express_mic_driver = {

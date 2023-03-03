@@ -249,7 +249,7 @@ static const struct iio_info express_gyro_info = {
 	.write_raw  = express_gyro_write_raw,
 };
 
-static int express_gyro_probe(struct device *parent)
+static void express_gyro_probe(struct device *parent)
 {
 	int ret;
 
@@ -262,7 +262,7 @@ static int express_gyro_probe(struct device *parent)
 	if (!static_dev_info.gyro_dma_data)
 	{
 		printk("express gyro gyro_dma_data alloc failed!");
-		return -ENOMEM;
+		return;
 	}
     // allocate private memory for iio_device,  
     // use iio_priv() to Extract the point to the struct
@@ -270,7 +270,7 @@ static int express_gyro_probe(struct device *parent)
 	if (!static_dev_info.gyro_dev)
 	{
 		printk("express gyro iio_device_alloc failed!");
-		return -ENOMEM;
+		return;
 	}
 	mutex_init(&(static_dev_info.lock));
 
@@ -288,7 +288,7 @@ static int express_gyro_probe(struct device *parent)
 	if (ret < 0) {
 		printk("express gyro trigger buffer failed!");
 		express_gyro_enable(false);
-		return -ENOMEM;
+		return;
 	}
 
 	ret = iio_device_register(static_dev_info.gyro_dev);
@@ -296,7 +296,7 @@ static int express_gyro_probe(struct device *parent)
 		printk("express gyro register failed!");
 		iio_triggered_buffer_cleanup(static_dev_info.gyro_dev);
 		express_gyro_enable(false);
-		return -ENOMEM;
+		return;
 	}
 
 	register_teleport_DMA_buffer(&(static_dev_info.status_info),
@@ -308,7 +308,7 @@ static int express_gyro_probe(struct device *parent)
 	register_teleport_irq(&(static_dev_info.status_info), NULL);
 
 	printk("express gyro install ok");
-	return ret;
+	return;
 }
 
 static void express_gyro_irq_handle(Express_Status_Info *info, int buf_index,
@@ -332,7 +332,7 @@ static void express_gyro_irq_handle(Express_Status_Info *info, int buf_index,
 	return;
 }
 
-static int express_gyro_remove(void)
+static void express_gyro_remove(void)
 {
 	printk("express_gyro_remove");
 	static_dev_info.status_info.irq_enable = false;
@@ -344,7 +344,7 @@ static int express_gyro_remove(void)
 
 	express_gyro_enable(false);
 	kfree(static_dev_info.gyro_dma_data);
-    return 0;
+    return;
 }
 
 static const struct of_device_id express_gyro_of_match[] = {
