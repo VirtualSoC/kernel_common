@@ -8,6 +8,7 @@
  * @copyright Copyright (c) 2022
  * 
  */
+// #define DEBUG
 
 #include <linux/kernel.h>
 #include <linux/input.h>
@@ -52,6 +53,8 @@ static int express_touchscreen_open(struct input_dev *dev)
 {
 	int sleep_cnt = 0;
 	if (static_dev_info.status_info.irq_enable) {
+		pr_err("open touchscreen error : open again! %d",
+	       static_dev_info.status_info.irq_cnt);
 		return 0;
 	}
 
@@ -63,7 +66,7 @@ static int express_touchscreen_open(struct input_dev *dev)
 		sleep_cnt++;
 	}
 
-	printk("open touchscreen %d sleep_cnt %d",
+	pr_debug("open touchscreen %d sleep_cnt %d",
 	       static_dev_info.status_info.irq_cnt, sleep_cnt);
 	if (sleep_cnt >= 1000) {
 		return -EFAULT;
@@ -77,16 +80,18 @@ static int express_touchscreen_open(struct input_dev *dev)
 static void express_touchscreen_close(struct input_dev *dev)
 {
 	if (!static_dev_info.status_info.irq_enable) {
+		pr_err("open touchscreen error : close again!");
 		return;
 	}
 	static_dev_info.status_info.irq_enable = false;
 	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
-	printk("close touchscreen %d", static_dev_info.status_info.irq_cnt);
+	pr_debug("close touchscreen %d", static_dev_info.status_info.irq_cnt);
 }
 
 /**
- * @brief 初始化用于对外提供交互的字符设备
+ * @brief 初始化触摸屏设备 
  * 
+ * @param parent 挂载触摸屏的设备
  */
 static void express_touchscreen_init(struct device *parent)
 {
@@ -96,7 +101,7 @@ static void express_touchscreen_init(struct device *parent)
 	express_status_info_init(&(static_dev_info.status_info),
 				 &express_touchscreen_driver);
 
-	printk(DEBUG_HEAD "register device start");
+	pr_debug(DEBUG_HEAD "register device start");
 
 	input->name = "Express Touchscreen";
 
@@ -122,7 +127,7 @@ static void express_touchscreen_init(struct device *parent)
 
 	// input->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
 
-	printk(DEBUG_HEAD "width %d height %d", static_prop.width,
+	pr_debug(DEBUG_HEAD "width %d height %d", static_prop.width,
 	       static_prop.height);
 
 	input_set_abs_params(input, ABS_MT_POSITION_X, 0, static_prop.width, 0,
@@ -139,7 +144,7 @@ static void express_touchscreen_init(struct device *parent)
 
 	err = input_register_device(input);
 
-	printk(DEBUG_HEAD "register device err %d", err);
+	pr_debug(DEBUG_HEAD "register device err %d", err);
 
 	static_dev_info.input = input;
 	static_dev_info.data = kzalloc(sizeof(Touchscreen_Data), GFP_KERNEL);
@@ -148,6 +153,7 @@ static void express_touchscreen_init(struct device *parent)
 				     (char *)static_dev_info.data,
 				     sizeof(Touchscreen_Data),
 				     KERNEL_DATA_TYPE);
+	register_teleport_sync();
 }
 
 static void express_touchscreen_remove(void)
@@ -162,7 +168,7 @@ static void express_touchscreen_remove(void)
 	static_dev_info.data = NULL;
 	static_dev_info.input = NULL;
 
-	printk(DEBUG_HEAD "express_keyboard_remove");
+	pr_debug(DEBUG_HEAD "express_keyboard_remove");
 }
 
 static void express_touchscreen_irq_handle(Express_Status_Info *info,
@@ -170,11 +176,11 @@ static void express_touchscreen_irq_handle(Express_Status_Info *info,
 					   void *private_data)
 {
 	int i = 0;
-	// printk(DEBUG_HEAD
-	//        "get touch data x %d y %d is_touched %d index %d buf_len %d",
-	//        static_dev_info.data->touch_x[0],
-	//        static_dev_info.data->touch_y[0],
-	//        static_dev_info.data->is_touched[0], buf_index, buf_len);
+	pr_debug(DEBUG_HEAD
+	       "get touch data x %d y %d is_touched %d index %d buf_len %d",
+	       static_dev_info.data->touch_x[0],
+	       static_dev_info.data->touch_y[0],
+	       static_dev_info.data->is_touched[0], buf_index, buf_len);
 
 	if (!static_dev_info.status_info.irq_enable) {
 		return;
