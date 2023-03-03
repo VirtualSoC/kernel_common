@@ -73,17 +73,17 @@
 #define EXPRESS_KEYBOARD_DEVICE_ID ((u64)4)
 #define EXPRESS_BATTERY_DEVICE_ID ((u64)5)
 
+#define EXPRESS_ACCELEROMTETER_DEVICE_ID ((u64)6)
+#define EXPRESS_GYROSCOPE_DEVICE_ID ((u64)7)
+#define EXPRESS_GPS_DEVICE_ID ((u64)8)
+#define EXPRESS_MICROPHONE_DEVICE_ID ((u64)9)
+
 #define EXPRESS_WIFI_DEVICE_ID ((u64)20)
 
 #define EXPRESS_NET_DEVICE_ID ((u64)30)
 
 #define EXPRESS_BRIDGE_DEVICE_ID ((u64)40)
 
-
-#define EXPRESS_ACCELEROMTETER_DEVICE_ID ((u64)6)
-#define EXPRESS_GYROSCOPE_DEVICE_ID ((u64)7)
-#define EXPRESS_GPS_DEVICE_ID ((u64)8)
-#define EXPRESS_MICROPHONE_DEVICE_ID ((u64)9)
 
 #define EXPRESS_TERMINATE_FUN_ID (0)
 
@@ -108,6 +108,7 @@ typedef struct Express_Dev {
 	void (*probe)(struct device *parent);
 	void (*remove)(void);
 	
+	//这两个handle都算模拟的中断上下文里，不允许做耗时操作（例如复制、加锁）
 	void (*ack_handle)(struct Express_Status_Info *info, void *private_data);
 
 	void (*irq_handle)(struct Express_Status_Info *info, int buf_index, int buf_len, void *private_data);
