@@ -683,7 +683,7 @@ static const struct tty_operations express_gps_serial_ops = {
 
 static struct tty_port_operations null_ops = { };
 
-static int express_gps_probe(struct device *parent)
+static void express_gps_probe(struct device *parent)
 {
 	int result = 0;
 
@@ -696,7 +696,7 @@ static int express_gps_probe(struct device *parent)
 	if (!static_dev_info.dma_data)
 	{
 		printk("express gps dma_data alloc failed!");
-		return -ENOMEM;
+		return;
 	}
 
 	static_dev_info.driver_data =
@@ -705,7 +705,7 @@ static int express_gps_probe(struct device *parent)
 	if (!static_dev_info.driver_data)
 	{
 		printk("express gps driver_data alloc failed!");
-		return -ENOMEM;
+		return;
 	}
 
 	mutex_init(&(static_dev_info.lock));
@@ -720,7 +720,7 @@ static int express_gps_probe(struct device *parent)
 				return PTR_ERR(static_dev_info.express_gps_tty_driver);
 
 	if (!static_dev_info.express_gps_tty_driver)
-		return -ENOMEM;
+		return;
 
 	tty_port_init(&static_dev_info.gps_port.port);
 	static_dev_info.gps_port.port.ops = &null_ops;
@@ -761,15 +761,15 @@ static int express_gps_probe(struct device *parent)
 	register_teleport_irq(&(static_dev_info.status_info), NULL);
 
 	printk("express gps install ok");
-	return result;
+	return;
 
 err:
    put_tty_driver(static_dev_info.express_gps_tty_driver);
    tty_port_destroy(&static_dev_info.gps_port.port);
-   return result;
+   return;
 }
 
-static int express_gps_remove(void)
+static void express_gps_remove(void)
 {
 	static_dev_info.status_info.irq_enable = false;
 	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
@@ -781,7 +781,7 @@ static int express_gps_remove(void)
     kfree(static_dev_info.dma_data);
     kfree(static_dev_info.driver_data);
 
-   return 0;
+   return;
 }
 
 static void express_gps_irq_handle(Express_Status_Info *info, int buf_index,
