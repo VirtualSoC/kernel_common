@@ -1,6 +1,5 @@
 obj-y += teleport_express.o
 
-
 obj-m += express_cdev.o
 
 obj-m += express_touchscreen.o
@@ -14,7 +13,13 @@ obj-m += express_battery.o
 
 obj-m += express_bridge.o
 
+obj-m += express_accel.o
 
+obj-m += express_gyro.o
+
+obj-m += express_gps.o
+
+obj-m += express_mic.o
 
 KERNELDIR := ***
 
