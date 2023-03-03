@@ -9,6 +9,8 @@
  * 
  */
 
+// #define DEBUG
+
 #include <linux/kernel.h>
 #include <linux/input.h>
 
@@ -55,7 +57,7 @@ static int express_keyboard_open(struct input_dev *dev)
 		sleep_cnt++;
 	}
 
-	printk("open keyboard %d sleep_cnt %d",
+	pr_debug("open keyboard %d sleep_cnt %d",
 	       static_dev_info.status_info.irq_cnt, sleep_cnt);
 	if (sleep_cnt >= 1000) {
 		return -EFAULT;
@@ -70,13 +72,10 @@ static void express_keyboard_close(struct input_dev *dev)
 {
 	static_dev_info.status_info.irq_enable = false;
 	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
-	printk("close keyboard");
+	pr_debug("close keyboard");
 }
 
-/**
- * @brief 初始化用于对外提供交互的字符设备
- * 
- */
+
 static void express_keyboard_init(struct device *parent)
 {
 	struct input_dev *input = input_allocate_device();
@@ -104,7 +103,7 @@ static void express_keyboard_init(struct device *parent)
 
 	err = input_register_device(input);
 
-	printk(DEBUG_HEAD "register keyboard device err %d", err);
+	pr_debug(DEBUG_HEAD "register keyboard device err %d", err);
 
 	static_dev_info.input = input;
 	static_dev_info.data = kzalloc(sizeof(Keyboard_Data), GFP_KERNEL);
@@ -112,6 +111,7 @@ static void express_keyboard_init(struct device *parent)
 	register_teleport_DMA_buffer(&(static_dev_info.status_info),
 				     (char *)static_dev_info.data,
 				     sizeof(Keyboard_Data), KERNEL_DATA_TYPE);
+	register_teleport_sync();
 }
 
 static void express_keyboard_remove(void)
@@ -126,7 +126,7 @@ static void express_keyboard_remove(void)
 	static_dev_info.data = NULL;
 	static_dev_info.input = NULL;
 
-	printk("express_keyboard_remove");
+	pr_debug("express_keyboard_remove");
 }
 
 static void express_keyboard_irq_handle(Express_Status_Info *info,
@@ -137,7 +137,7 @@ static void express_keyboard_irq_handle(Express_Status_Info *info,
 	if (!static_dev_info.status_info.irq_enable) {
 		return;
 	}
-	// printk("express_keyboard_irq_handle");
+	// pr_debug("express_keyboard_irq_handle");
 
 	for (i = 1; i < MAX_KEY_CODE; i++) {
 		if (static_dev_info.data->key_is_refresh[i]) {
