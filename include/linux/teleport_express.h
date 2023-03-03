@@ -73,6 +73,12 @@
 #define EXPRESS_KEYBOARD_DEVICE_ID ((u64)4)
 #define EXPRESS_BATTERY_DEVICE_ID ((u64)5)
 
+#define EXPRESS_WIFI_DEVICE_ID ((u64)20)
+
+#define EXPRESS_NET_DEVICE_ID ((u64)30)
+
+#define EXPRESS_BRIDGE_DEVICE_ID ((u64)40)
+
 
 
 #define EXPRESS_TERMINATE_FUN_ID (0)
@@ -98,7 +104,7 @@ typedef struct Express_Dev {
 	void (*probe)(struct device *parent);
 	void (*remove)(void);
 	
-	void (*ack_handle)(struct Express_Status_Info *info);
+	void (*ack_handle)(struct Express_Status_Info *info, void *private_data);
 
 	void (*irq_handle)(struct Express_Status_Info *info, int buf_index, int buf_len, void *private_data);
 } Express_Dev;
@@ -106,6 +112,8 @@ typedef struct Express_Dev {
 typedef struct Express_Status_Info {
 
 	bool irq_enable;
+
+	bool ack_enable;
 
 	int irq_cnt;
 
@@ -132,7 +140,7 @@ typedef struct Express_Status_Info {
 int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 				     size_t len, int data_type);
 
-void express_status_info_init(Express_Status_Info *info, Express_Dev *dev_info);
+void express_status_info_init(Express_Status_Info *info, const Express_Dev *dev_info);
 
 int get_teleport_input_device_prop(Express_Status_Info *info, char *prop_buf,
 				   size_t len, int data_type);
@@ -146,7 +154,9 @@ int register_teleport_irq(Express_Status_Info *info, void *private_data);
 
 int release_all_teleport_irq(Express_Status_Info *info, void *private_data);
 
-void register_buffer_sync(void);
+void send_fun_id_with_explicit_notify(Express_Status_Info *info, void *private_data, u64 id);
+
+void register_teleport_sync(void);
 
 // int64_t send_to_host_with_user_data(Express_Dev *dev, char __user *buf, size_t len);
 

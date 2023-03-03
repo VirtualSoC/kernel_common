@@ -6,6 +6,8 @@
  * @Description: 用于处理gpu指令传出操作的驱动
  * @FilePath: /kernel/drivers/express_gpu/express_gpu.c
  */
+// #define DEBUG
+
 #include <linux/virtio.h>
 
 #include <linux/workqueue.h>
@@ -553,7 +555,7 @@ static int save_para_data(void *buf, size_t len, int type, Para_Data *p_data,
 		spend_time = (end_time.tv_sec - start_time.tv_sec) * 1000000 +
 			     (end_time.tv_nsec - start_time.tv_nsec) / 1000;
 		if (spend_time != 0) {
-			// printk("size %llu time %llu",t_buf_len[i - 1], spend_time);
+			// pr_debug("size %llu time %llu",t_buf_len[i - 1], spend_time);
 			//得到的速度为1微妙能复制多少字节数据
 			info->cpy_size_all +=
 				len - info->cpy_size[info->cpy_loc];
@@ -801,7 +803,7 @@ Teleport_Express_Flag_Buf *alloc_flag_buf(Express_Status_Info *info)
 		return NULL;
 	}
 
-	// printk("ret_buf %llu\n",(u64)ret_buf);
+	// pr_debug("ret_buf %llu\n",(u64)ret_buf);
 	memset(flag_buf, 0, sizeof(Teleport_Express_Flag_Buf));
 	//单独将id数据和flag放在一起
 	//这里单独用一个ret_buf来保存id和flag是因为，ack函数是在中断处理函数中，没有进程上下文，
@@ -1015,7 +1017,7 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 			// ini=current_kernel_time();
 			// cnt += 1;
 			// if (cnt % 1000 == 0) {
-			// 	printk(DEBUG_HEAD
+			// 	pr_debug(DEBUG_HEAD
 			// 	       "sync wait return flag %llu thread_id %llu",
 			// 	       flag_buf->flag, flag_buf->thread_id);
 			// }
@@ -1106,7 +1108,7 @@ static int out_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 
 	if (info != NULL && info->dev != NULL &&
 	    info->dev->ack_handle != NULL) {
-		info->dev->ack_handle(info);
+		info->dev->ack_handle(info, flag_buf->private);
 	}
 
 	release_flag_buf(flag_buf, true);
@@ -1158,7 +1160,7 @@ static void teleport_express_out_ack_work_fun(struct work_struct *work)
 				       recycle_cnt, release_cnt);
 			// if(flag_buf->flag == 1)
 			// {
-			// 	printk("express get ack with flag 1 touch %d",flag_buf->touch);
+			// 	pr_debug("express get ack with flag 1 touch %d",flag_buf->touch);
 			// }
 
 			flag_buf->flag = 1;
@@ -1195,6 +1197,9 @@ static void teleport_express_in_ack(struct virtqueue *vq)
 static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 {
 	Express_Status_Info *info = NULL;
+	struct timespec now_time;
+	uint64_t spend_time;
+
 	int err = 0;
 
 	express_printf(DEBUG_HEAD "ack release %llu %llx", flag_buf->thread_id,
@@ -1209,13 +1214,17 @@ static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 				      (int)flag_buf->ret_data,
 				      flag_buf->private);
 
-		struct timespec now_time;
+		// struct timespec now_time;
 		getnstimeofday(&now_time);
-		uint64_t spend_time =
+		// uint64_t spend_time;
+		spend_time =
 			(now_time.tv_sec - flag_buf->send_time.tv_sec) *
 				1000000 +
 			(now_time.tv_nsec - flag_buf->send_time.tv_nsec) / 1000;
-		printk("get irq ack device_id %d fun_id %d spend_time %llu", GET_DEVICE_ID(flag_buf->id), GET_FUN_ID(flag_buf->id), spend_time);
+		pr_debug(
+			"get irq ack device_id %llu fun_id %llu spend_time %llu",
+			GET_DEVICE_ID(flag_buf->id), GET_FUN_ID(flag_buf->id),
+			spend_time);
 
 		flag_buf->touch = 0;
 		flag_buf->flag = 0;
@@ -1230,7 +1239,10 @@ static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 
 	} else {
 		if (GET_FUN_ID(flag_buf->id) == EXPRESS_IRQ_FUN_ID) {
-			printk("get irq release %d device_id %d enable %d %llx",info->irq_cnt, GET_DEVICE_ID(flag_buf->id), (int)info->irq_enable, (u64)flag_buf);
+			pr_debug(
+				"get irq release %d device_id %llu enable %d %llx",
+				info->irq_cnt, GET_DEVICE_ID(flag_buf->id),
+				(int)info->irq_enable, (u64)flag_buf);
 			atomic_sub(1, (atomic_t *)&(info->irq_cnt));
 		}
 		release_flag_buf(flag_buf, false);
@@ -1410,7 +1422,7 @@ static int teleport_express_request_module(void *data)
 	t_buf[2] = 8;
 	t_buf[3] = (u64)num_ptr;
 
-	printk(DEBUG_HEAD "start request_module");
+	pr_debug(DEBUG_HEAD "start request_module");
 
 	//栈上地址由vmalloc产生
 	err = exchange_with_serialize_data(NULL, (char *)t_buf, 8 * 4,
@@ -1425,8 +1437,8 @@ static int teleport_express_request_module(void *data)
 
 	express_device_num = (int)num_ptr[0];
 
-	printk(DEBUG_HEAD "request_module num %d len %u", (int)num_ptr[0],
-	       express_module_name_len);
+	pr_debug(DEBUG_HEAD "request_module num %d len %u", (int)num_ptr[0],
+		 express_module_name_len);
 
 	express_device_names =
 		kmalloc(express_module_name_len + 10, GFP_KERNEL);
@@ -1444,8 +1456,8 @@ static int teleport_express_request_module(void *data)
 		return err;
 	}
 
-	printk("request_module num %d len %d", (int)num_ptr[0],
-	       express_module_name_len);
+	pr_debug("request_module num %d len %d", (int)num_ptr[0],
+		 express_module_name_len);
 
 	// express_device_num = 1;
 	// express_module_name_len = strlen("express_cdev ");
@@ -1455,7 +1467,7 @@ static int teleport_express_request_module(void *data)
 
 	temp = express_device_names;
 	name = express_device_names;
-	printk(DEBUG_HEAD "origin request_module %s", name);
+	pr_debug(DEBUG_HEAD "origin request_module %s", name);
 
 	//最多等待100s
 	cnt = 1000;
@@ -1463,7 +1475,7 @@ static int teleport_express_request_module(void *data)
 		filp = filp_open("/sbin/modprobe", O_RDONLY, 0);
 
 		if (IS_ERR(filp)) {
-			// printk("waiting for modprobe\n");
+			// pr_debug("waiting for modprobe\n");
 		} else {
 			filp_close(filp, NULL);
 			break;
@@ -1479,12 +1491,12 @@ static int teleport_express_request_module(void *data)
 	while (temp - express_device_names < express_module_name_len) {
 		if (*temp == ' ') {
 			*temp = 0;
-			printk("express request_module %s", name);
+			pr_debug("express request_module %s", name);
 			request_ret = request_module(name);
 
 			while (request_ret == 256 && try_cnt < 100) {
 				msleep(100);
-				// printk("try request_module %s", name);
+				// pr_debug("try request_module %s", name);
 				request_ret = request_module(name);
 				try_cnt++;
 				if (try_cnt % 10 == 0) {
@@ -1621,7 +1633,7 @@ int get_teleport_input_device_prop(Express_Status_Info *info, char *prop_buf,
 	err = (int)send_to_host(
 		flag_buf, teleport_express_singleton.in_express_virtqueue);
 	//send_to_host返回错误会自动release flag_buf
-	printk("get prop buffer ok");
+	pr_debug("get prop buffer ok");
 	return err;
 }
 EXPORT_SYMBOL(get_teleport_input_device_prop);
@@ -1642,6 +1654,9 @@ int register_teleport_DMA_buffer(Express_Status_Info *info, char *buf,
 			return -EFAULT;
 		}
 	}
+
+	ensure_data_in_page(buf, len, data_type);
+
 
 	flag_buf = alloc_flag_buf(info);
 
@@ -1666,7 +1681,7 @@ int register_teleport_DMA_buffer(Express_Status_Info *info, char *buf,
 	err = (int)send_to_host(
 		flag_buf, teleport_express_singleton.in_express_virtqueue);
 	//send_to_host返回错误会自动release flag_buf
-	printk("registe buffer ok");
+	pr_debug("registe buffer ok");
 	return err;
 }
 EXPORT_SYMBOL(register_teleport_DMA_buffer);
@@ -1766,7 +1781,8 @@ int register_teleport_irq(Express_Status_Info *info, void *private_data)
 
 	virtqueue_notify(teleport_express_singleton.in_express_virtqueue);
 
-	printk("registe sync ok device_id %d flag_buf %llx",info->dev->device_id,(u64)flag_buf);
+	pr_debug("register sync ok device_id %d flag_buf %llx",
+		 info->dev->device_id, (u64)flag_buf);
 	return err;
 }
 EXPORT_SYMBOL(register_teleport_irq);
@@ -1800,12 +1816,54 @@ int release_all_teleport_irq(Express_Status_Info *info, void *private_data)
 }
 EXPORT_SYMBOL(release_all_teleport_irq);
 
-void register_buffer_sync(void)
+void send_fun_id_with_explicit_notify(Express_Status_Info *info, void *private_data, u64 id)
 {
-	virtqueue_notify(teleport_express_singleton.in_express_virtqueue);
+
+	Teleport_Express_Flag_Buf *flag_buf = alloc_flag_buf(info);
+
+	int err;
+
+	flag_buf->id = DEVICE_FUN_ID(info->dev->device_id, id);
+
+	flag_buf->para_num = 0;
+	flag_buf->need_sync = 0;
+	flag_buf->private = private_data;
+
+	err = fill_pages_sgs(flag_buf);
+
+	if (err < 0) {
+		release_flag_buf(flag_buf, true);
+		return;
+	}
+
+	err = (int)send_to_host(
+		flag_buf, teleport_express_singleton.out_express_virtqueue);
+	//send_to_host返回错误会自动release flag_buf
+
+	pr_debug("register sync ok device_id %d flag_buf %llx",
+		 info->dev->device_id, (u64)flag_buf);
+
+
+	if (atomic_cmpxchg((atomic_t *)&vq_is_notifying, 0, 1) == 0) {
+		virtqueue_notify(
+			teleport_express_singleton.out_express_virtqueue);
+		atomic_set((atomic_t *)&vq_is_notifying, 0);
+	}
 	return;
 }
-EXPORT_SYMBOL(register_buffer_sync);
+EXPORT_SYMBOL(send_fun_id_with_explicit_notify);
+
+
+void register_teleport_sync(void)
+{
+	if (atomic_cmpxchg((atomic_t *)&vq_is_notifying, 0, 1) == 0) {
+		virtqueue_notify(
+			teleport_express_singleton.in_express_virtqueue);
+		atomic_set((atomic_t *)&vq_is_notifying, 0);
+	}
+	return;
+}
+EXPORT_SYMBOL(register_teleport_sync);
 
 int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 				     size_t len, int data_type)
@@ -1881,7 +1939,9 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 }
 EXPORT_SYMBOL(exchange_with_serialize_data);
 
-void express_status_info_init(Express_Status_Info *info, Express_Dev *dev_info)
+
+void express_status_info_init(Express_Status_Info *info,
+			      const Express_Dev *dev_info)
 {
 	int i;
 
@@ -1920,7 +1980,7 @@ int register_express_driver(const Express_Dev *dev)
 	int i = 0;
 	char *temp_name = express_device_names;
 
-	printk("register_express_driver %s", dev->name);
+	pr_debug("register_express_driver %s", dev->name);
 	while (i < express_device_num) {
 		if (strcmp(dev->name, temp_name) == 0) {
 			break;

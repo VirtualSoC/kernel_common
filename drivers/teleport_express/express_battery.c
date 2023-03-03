@@ -37,10 +37,10 @@ typedef struct Express_Battery_Data {
 	int voltage_now;
 	int temperature;
 	int technology;
-    int cycle_count;
-    int current_now;
-    int charge_full;
-    int charge_counter;
+	int cycle_count;
+	int current_now;
+	int charge_full;
+	int charge_counter;
 } __attribute__((packed, aligned(4))) Express_Battery_Data;
 
 typedef struct Express_Battery_Dev_Info {
@@ -103,17 +103,17 @@ static int express_battery_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_TEMP:
 		val->intval = dev_info->battery_data->temperature;
 		break;
-    case POWER_SUPPLY_PROP_CYCLE_COUNT:
+	case POWER_SUPPLY_PROP_CYCLE_COUNT:
 		val->intval = dev_info->battery_data->cycle_count;
 		break;
-    case POWER_SUPPLY_PROP_CURRENT_NOW:
+	case POWER_SUPPLY_PROP_CURRENT_NOW:
 		val->intval = dev_info->battery_data->current_now;
 		break;
-    case POWER_SUPPLY_PROP_CHARGE_FULL:
+	case POWER_SUPPLY_PROP_CHARGE_FULL:
 		val->intval = dev_info->battery_data->charge_full;
 		break;
-    case POWER_SUPPLY_PROP_CHARGE_COUNTER:
-        val->intval = dev_info->battery_data->charge_counter;
+	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
+		val->intval = dev_info->battery_data->charge_counter;
 		break;
 	default:
 		ret = -EINVAL;
@@ -124,12 +124,12 @@ static int express_battery_get_property(struct power_supply *psy,
 }
 
 static enum power_supply_property express_battery_props[] = {
-	POWER_SUPPLY_PROP_STATUS,      POWER_SUPPLY_PROP_HEALTH,
-	POWER_SUPPLY_PROP_PRESENT,     POWER_SUPPLY_PROP_TECHNOLOGY,
-	POWER_SUPPLY_PROP_CAPACITY,    POWER_SUPPLY_PROP_VOLTAGE_NOW,
-	POWER_SUPPLY_PROP_TEMP,	       POWER_SUPPLY_PROP_CYCLE_COUNT,
-	POWER_SUPPLY_PROP_CURRENT_NOW, POWER_SUPPLY_PROP_CHARGE_FULL,
-    POWER_SUPPLY_PROP_CHARGE_COUNTER,
+	POWER_SUPPLY_PROP_STATUS,	  POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_PRESENT,	  POWER_SUPPLY_PROP_TECHNOLOGY,
+	POWER_SUPPLY_PROP_CAPACITY,	  POWER_SUPPLY_PROP_VOLTAGE_NOW,
+	POWER_SUPPLY_PROP_TEMP,		  POWER_SUPPLY_PROP_CYCLE_COUNT,
+	POWER_SUPPLY_PROP_CURRENT_NOW,	  POWER_SUPPLY_PROP_CHARGE_FULL,
+	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 
 };
 
@@ -153,7 +153,7 @@ static const struct power_supply_desc express_ac_desc = {
 	.type = POWER_SUPPLY_TYPE_MAINS,
 };
 
-static int express_battery_probe(struct device *parent)
+static void express_battery_probe(struct device *parent)
 {
 	struct power_supply_config psy_cfg = {};
 
@@ -168,13 +168,15 @@ static int express_battery_probe(struct device *parent)
 	static_dev_info.ac =
 		power_supply_register(parent, &express_ac_desc, &psy_cfg);
 	if (IS_ERR(static_dev_info.ac))
-		return PTR_ERR(static_dev_info.ac);
+		return;
+	// return PTR_ERR(static_dev_info.ac);
 
 	static_dev_info.battery =
 		power_supply_register(parent, &express_battery_desc, &psy_cfg);
 	if (IS_ERR(static_dev_info.battery)) {
 		power_supply_unregister(static_dev_info.ac);
-		return PTR_ERR(static_dev_info.battery);
+		return;
+		// return PTR_ERR(static_dev_info.battery);
 	}
 
 	register_teleport_DMA_buffer(&(static_dev_info.status_info),
@@ -187,25 +189,30 @@ static int express_battery_probe(struct device *parent)
 
 	printk("express battery install ok");
 
-	return 0;
+	return;
 }
 
-static int express_battery_remove(struct platform_device *pdev)
+static void express_battery_remove(void)
 {
 	static_dev_info.status_info.irq_enable = false;
+
+	release_teleport_DMA_buffer((char *)static_dev_info.battery_data,
+				    sizeof(Express_Battery_Data),
+				    KERNEL_DATA_TYPE);
+
 	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
 
 	power_supply_unregister(static_dev_info.battery);
 	power_supply_unregister(static_dev_info.ac);
 	kfree(static_dev_info.battery_data);
 
-	return 0;
+	return;
 }
 
 static void express_battery_irq_handle(Express_Status_Info *info, int buf_index,
 				       int buf_len, void *private_data)
 {
-    if (!static_dev_info.status_info.irq_enable) {
+	if (!static_dev_info.status_info.irq_enable) {
 		return;
 	}
 

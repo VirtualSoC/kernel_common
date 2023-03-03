@@ -87,7 +87,7 @@ static ssize_t express_cdev_read(struct file *filp, char __user *buf,
 	return len;
 }
 
-static int express_cdev_ioctl(struct file *filp, unsigned int cmd,
+static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 			      unsigned long arg)
 {
 	struct page *now_one_page;
@@ -148,7 +148,7 @@ static int express_cdev_ioctl(struct file *filp, unsigned int cmd,
 	return 0;
 }
 
-static int express_cdev_compat_ioctl(struct file *filp, unsigned int cmd,
+static long express_cdev_compat_ioctl(struct file *filp, unsigned int cmd,
 				     unsigned long arg)
 {
 	void __user *arg64 = compat_ptr(arg);
@@ -194,7 +194,7 @@ static ssize_t express_cdev_write(struct file *filp, const char __user *buf,
 	}
 
 	write_cnt = exchange_with_serialize_data(
-		(Express_Status_Info *)file_info, buf, len, USER_DATA_TYPE);
+		(Express_Status_Info *)file_info, (char *)buf, len, USER_DATA_TYPE);
 	if (write_cnt > 0) {
 		atomic_add(write_cnt, (atomic_t *)&(file_info->ref_counter));
 	}
