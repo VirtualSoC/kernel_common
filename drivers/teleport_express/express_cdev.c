@@ -194,7 +194,7 @@ static ssize_t express_cdev_write(struct file *filp, const char __user *buf,
 	}
 
 	write_cnt = exchange_with_serialize_data(
-		(Express_Status_Info *)file_info, (char *)buf, len, USER_DATA_TYPE);
+		(Express_Status_Info *)file_info, (char *)buf, len, USER_DATA_TYPE, USER_DATA_TYPE);
 	if (write_cnt > 0) {
 		atomic_add(write_cnt, (atomic_t *)&(file_info->ref_counter));
 	}
@@ -235,7 +235,7 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 	t_buf[1] = 0;
 
 	err = exchange_with_serialize_data((Express_Status_Info *)info,
-					       (char *)t_buf, 16, KERNEL_DATA_TYPE);
+					       (char *)t_buf, 16, VKERNEL_DATA_TYPE, KERNEL_DATA_TYPE);
 
 	atomic_add(1, (atomic_t *)&(info->ref_counter));
 	info->should_free = 1;
