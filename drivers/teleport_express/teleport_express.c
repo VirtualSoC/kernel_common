@@ -537,7 +537,7 @@ static int save_para_data(void *buf, size_t len, int type, Para_Data *p_data,
 		return -ENOMEM;
 	}
 
-	if (type == 0) {
+	if (type == USER_DATA_TYPE) {
 		if (copy_from_user(temp, buf, len)) {
 			//@todo:这里是有一个复制不全就返回错误，不知道有没有可能是数量比较大导致没复制全，需要修复
 			kernel_mem_free(temp, p_data->mem_type, len);
@@ -575,16 +575,17 @@ static int save_para_data(void *buf, size_t len, int type, Para_Data *p_data,
 }
 
 /**
- * @brief 从用户态数据中解析出参数数据，并根据参数数据量的大小，来决定是否采用异步模式，should_sync原先是根据延迟的大小选择是否异步，现弃用
+ * @brief 从buf中解析得到指针数据，并存入flag_buf中
  * 
- * @param buf 用户传入的数据
- * @param len 数据的长度
- * @param flag_buf 用于保存参数的结构体
- * @param should_sync 
- * @return int64_t 成功则返回读取的buf字节数，否则返回一个负数的错误代码
+ * @param flag_buf 
+ * @param buf 
+ * @param len 
+ * @param mem_type buf指向的数据空间的内存类型
+ * @param ptr_mem_type  buf里存放的指针指向的数据空间的内存类型
+ * @return int64_t 
  */
 static int64_t resolve_para_data(Teleport_Express_Flag_Buf *flag_buf, char *buf,
-				 size_t len, int mem_type)
+				 size_t len, int mem_type, int ptr_mem_type)
 {
 	//取出调用类型
 
@@ -654,7 +655,7 @@ static int64_t resolve_para_data(Teleport_Express_Flag_Buf *flag_buf, char *buf,
 				       t_buf_len[i]);
 			return -ENOMEM;
 		}
-		if (mem_type == USER_DATA_TYPE) {
+		if (ptr_mem_type == USER_DATA_TYPE) {
 			int success = access_ok(VERIFY_WRITE, t_buf_ptr[i],
 						t_buf_len[i]);
 			if (!success) {
@@ -677,14 +678,14 @@ static int64_t resolve_para_data(Teleport_Express_Flag_Buf *flag_buf, char *buf,
 			flag_buf->para_data[i].save_in_kernel = 0;
 			flag_buf->para_data[i].data = (void *)t_buf_ptr[i - 1];
 			flag_buf->para_data[i].data_len = t_buf_len[i - 1];
-			flag_buf->para_data[i].mem_type = mem_type;
+			flag_buf->para_data[i].mem_type = ptr_mem_type;
 		}
 	} else {
 		for (i = 1; i < para_num_t + 1; i++) {
 			if (t_buf_len[i - 1] != 0) {
 				err = save_para_data((void *)t_buf_ptr[i - 1],
 						     (size_t)t_buf_len[i - 1],
-						     mem_type,
+						     ptr_mem_type,
 						     &(flag_buf->para_data[i]),
 						     flag_buf->status_info);
 				if (err != 0) {
@@ -1105,13 +1106,18 @@ static int out_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 	// release_cnt++;
 
 	info = flag_buf->status_info;
+	express_printf("ready ack_hancle");
 
 	if (info != NULL && info->dev != NULL &&
 	    info->dev->ack_handle != NULL) {
+		express_printf("%s ack_handle callback", info->dev->name);
+
 		info->dev->ack_handle(info, flag_buf->private);
 	}
 
 	release_flag_buf(flag_buf, true);
+
+	express_printf("end out_ack_handle");
 
 	return 0;
 }
@@ -1202,8 +1208,8 @@ static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 
 	int err = 0;
 
-	express_printf(DEBUG_HEAD "ack release %llu %llx", flag_buf->thread_id,
-		       (u64)flag_buf);
+	pr_debug(DEBUG_HEAD "in ack release %llu %llx fun_id %llu", flag_buf->thread_id,
+		       (u64)flag_buf, GET_FUN_ID(flag_buf->id));
 
 	info = flag_buf->status_info;
 
@@ -1426,7 +1432,7 @@ static int teleport_express_request_module(void *data)
 
 	//栈上地址由vmalloc产生
 	err = exchange_with_serialize_data(NULL, (char *)t_buf, 8 * 4,
-					   VKERNEL_DATA_TYPE);
+					   VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
 	if (err < 0) {
 		pr_err("request_module host len error %d", err);
 		return err;
@@ -1450,7 +1456,7 @@ static int teleport_express_request_module(void *data)
 	t_buf[3] = (u64)express_device_names;
 
 	err = exchange_with_serialize_data(NULL, (char *)t_buf, 8 * 4,
-					   KERNEL_DATA_TYPE);
+					   VKERNEL_DATA_TYPE, KERNEL_DATA_TYPE);
 	if (err < 0) {
 		pr_err("request_module host name error %d", err);
 		return err;
@@ -1866,7 +1872,7 @@ void register_teleport_sync(void)
 EXPORT_SYMBOL(register_teleport_sync);
 
 int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
-				     size_t len, int data_type)
+				     size_t len, int data_type, int ptr_mem_type)
 {
 	// int i = 0;
 	//然后将buf地址放入到queue中传到对端
@@ -1887,8 +1893,8 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 	if (data_type == USER_DATA_TYPE) {
 		int success = access_ok(VERIFY_WRITE, buf, len);
 		if (!success || len % 8 != 0) {
-			//express_printf(DEBUG_HEAD "access address error %d or len %d error\n",
-			//       success, len);
+			express_printf(DEBUG_HEAD "access address error %d or len %d error\n",
+			      success, len);
 			return -EFAULT;
 		}
 	}
@@ -1904,7 +1910,7 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 		flag_buf = alloc_flag_buf(info);
 
 		resolve_num =
-			resolve_para_data(flag_buf, buf, remain_len, data_type);
+			resolve_para_data(flag_buf, buf, remain_len, data_type, ptr_mem_type);
 
 		if (resolve_num < 0) {
 			release_flag_buf(flag_buf, true);

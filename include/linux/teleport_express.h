@@ -143,7 +143,7 @@ typedef struct Express_Status_Info {
 } Express_Status_Info;
 
 int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
-				     size_t len, int data_type);
+				     size_t len, int data_type, int ptr_mem_type);
 
 void express_status_info_init(Express_Status_Info *info, const Express_Dev *dev_info);
 
