@@ -10,6 +10,7 @@
 #include <linux/ioctl.h>
 #include <linux/mm.h>
 #include <linux/poll.h>
+// #include <asm/ptrace.h>
 
 #define DEBUG_HEAD "express_bridge "
 #define DEBUG
@@ -44,7 +45,7 @@ static int express_device_major;
 static struct cdev express_bridge_dev;
 static struct class *express_cls;
 
-static int read_buf_size_conf = 1024 * 1024;
+static int read_buf_size_conf = 1024 * 1025;
 
 static const struct Express_Dev express_bridge_driver;
 
@@ -128,6 +129,8 @@ static int express_bridge_connect(Dev_File_Info *bridge_dev_file_info,
 	}
 
 	if (connect_id_end != connect_id) {
+		// printk("express_bridge_connect exit with -EPERM %d %d",connect_id_end, connect_id);
+
 		return -EPERM;
 	}
 
@@ -273,6 +276,7 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 	// printk("express_bridge_read status %d", file_info->status_id);
 
 	if (file_info->status_id == NONE_STATUS) {
+		// printk("express_bridge_read exit EPERM");
 		return -EPERM;
 	} else if (file_info->status_id == CONNECTED_STATUS) {
 		if (read_data == NULL) {
@@ -305,6 +309,9 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 		has_copy_len = min(can_copy_len, (read_data->data_size -
 						  read_data->guest_read_loc));
+
+		// printk(DEBUG_HEAD "now read_loc %d now wirte_loc %d has_copy_len %d can_copy_len %d",
+		//        read_data->guest_read_loc, read_data->host_write_loc, (int)has_copy_len, (int)can_copy_len);
 
 		now_copy_ret = copy_to_user(
 			buf, read_data->data + read_data->guest_read_loc,
@@ -358,6 +365,7 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 		return 4;
 	} else if (file_info->status_id == CLOSED_STATUS) {
+		// printk("bridge read get closed status");
 		return -EPIPE;
 	}
 
@@ -388,6 +396,7 @@ static ssize_t express_bridge_write(struct file *filp, const char __user *buf,
 	}
 
 	if (file_info->status_id != CONNECTED_STATUS) {
+		// printk("express_bridge_write exit with -EPERM %d",file_info->status_id);
 		return -EPERM;
 	}
 
@@ -453,6 +462,8 @@ static int express_bridge_release(struct inode *inode, struct file *filp)
 
 		return 0;
 	}
+
+	// dump_stack();
 
 	pr_debug(DEBUG_HEAD "file close by %d %d", current->pid, current->tgid);
 	// printk(DEBUG_HEAD "file close by %d %d name %s", current->pid,
@@ -566,12 +577,16 @@ static void express_bridge_irq_handle(Express_Status_Info *info, int buf_index,
 	if (file_info->status_id == CONNECTED_STATUS) {
 		if (buf_index == -1) {
 			file_info->status_id = CLOSED_STATUS;
+			// printk(DEBUG_HEAD "irq interrupt buf_index %d file_info %llx enter close with connect\n", buf_index, (unsigned long long)file_info);
+
 		}
 		// printk(DEBUG_HEAD "irq interrupt buf_index %d file_info %llx\n", buf_index, (unsigned long long)file_info);
 		wake_up_interruptible(&file_info->read_queue);
 	}
 
 	if (buf_index == -1) {
+		// printk(DEBUG_HEAD "irq interrupt buf_index %d file_info %llx enter close\n", buf_index, (unsigned long long)file_info);
+
 		file_info->status_id = CLOSED_STATUS;
 	}
 
