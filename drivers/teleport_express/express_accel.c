@@ -101,6 +101,24 @@ typedef struct Express_Accel_Dev_Info {
 
 static Express_Accel_Dev_Info static_dev_info;
 
+static void express_accel_read_worker(struct work_struct *private);
+
+static DECLARE_WORK(express_accel_wq, express_accel_read_worker);
+
+static void express_accel_read_worker(struct work_struct *private){
+    Express_Accel_Data *data = iio_priv(static_dev_info.accel_dev);
+	mutex_lock(&(static_dev_info.lock));
+    data->x = static_dev_info.accel_dma_data->x;
+    data->y = static_dev_info.accel_dma_data->y;
+    data->z = static_dev_info.accel_dma_data->z;
+    data->scale = static_dev_info.accel_dma_data->scale;
+    data->sample_hz = static_dev_info.accel_dma_data->sample_hz;
+	data->temperature = static_dev_info.accel_dma_data->temperature;
+	data->voltage = static_dev_info.accel_dma_data->voltage;
+	printk("express_accel_irq_handle::%d %d %d, %d, %d",data->x, data->y, data->z, data->scale,data->sample_hz);
+	mutex_unlock(&(static_dev_info.lock));
+}
+
 static void express_accel_enable(bool enable)
 {
     Express_Accel_Data *data = iio_priv(static_dev_info.accel_dev);
@@ -316,21 +334,10 @@ static void express_accel_probe(struct device *parent)
 static void express_accel_irq_handle(Express_Status_Info *info, int buf_index,
 				       int buf_len, void *private_data)
 {
-    Express_Accel_Data *data = iio_priv(static_dev_info.accel_dev);
     if (!static_dev_info.status_info.irq_enable) {
 		return;
 	}
-	mutex_lock(&(static_dev_info.lock));
-    data->x = static_dev_info.accel_dma_data->x;
-    data->y = static_dev_info.accel_dma_data->y;
-    data->z = static_dev_info.accel_dma_data->z;
-    data->scale = static_dev_info.accel_dma_data->scale;
-    data->sample_hz = static_dev_info.accel_dma_data->sample_hz;
-	data->temperature = static_dev_info.accel_dma_data->temperature;
-	data->voltage = static_dev_info.accel_dma_data->voltage;
-	printk("express_accel_irq_handle::%d %d %d, %d, %d",data->x, data->y, data->z, data->scale,data->sample_hz);
-	mutex_unlock(&(static_dev_info.lock));
-
+	schedule_work(&express_accel_wq);
 	return;
 }
 
