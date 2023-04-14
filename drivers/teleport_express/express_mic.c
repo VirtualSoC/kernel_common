@@ -10,6 +10,7 @@
 #include <sound/pcm_params.h>
 #include <sound/control.h>
 #include <sound/initval.h>
+#include <linux/vmalloc.h>
 
 #define DEBUG_HEAD "express_mic "
 #include <linux/teleport_express.h>
