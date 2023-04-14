@@ -102,6 +102,17 @@ static void express_gps_read_worker(struct work_struct *private);
 
 static DECLARE_DELAYED_WORK(express_gps_wq, express_gps_read_worker);
 
+static void express_gps_irq_handle_worker(struct work_struct *private)
+{
+	mutex_lock(&static_dev_info.lock);
+	static_dev_info.driver_data->detail = static_dev_info.dma_data->detail;
+	static_dev_info.driver_data->location = static_dev_info.dma_data->location;
+	static_dev_info.driver_data->status = static_dev_info.dma_data->status;
+    printk("express_gps: %d %d",static_dev_info.driver_data->location.lat,static_dev_info.driver_data->location.lon);
+	mutex_unlock(&static_dev_info.lock);
+}
+
+static DECLARE_WORK(express_gps_irq_wq, express_gps_irq_handle_worker);
 /**
 * @brief Calculates the checksum for a nmea sentence and appends the checksum to the sentence.
 * The input nmea sentence can optionally start with $ character which will be ignored in the checksum. This function
@@ -788,12 +799,10 @@ static void express_gps_remove(void)
 static void express_gps_irq_handle(Express_Status_Info *info, int buf_index,
 				       int buf_len, void *private_data)
 {
-	mutex_lock(&static_dev_info.lock);
-	static_dev_info.driver_data->detail = static_dev_info.dma_data->detail;
-	static_dev_info.driver_data->location = static_dev_info.dma_data->location;
-	static_dev_info.driver_data->status = static_dev_info.dma_data->status;
-    printk("express_gps: %d %d",static_dev_info.driver_data->location.lat,static_dev_info.driver_data->location.lon);
-	mutex_unlock(&static_dev_info.lock);
+    if (!static_dev_info.status_info.irq_enable) {
+		return;
+	}
+    schedule_work(&express_gps_irq_wq);
 	return;
 }
 

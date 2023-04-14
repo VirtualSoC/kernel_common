@@ -70,7 +70,7 @@ static const unsigned long express_gyro_scan_masks[] = {
 	0
 };
 
-typedef struct Express_Accel_Data {
+typedef struct Express_Gyro_Data {
     int x;
     int y;
     int z;
@@ -79,15 +79,15 @@ typedef struct Express_Accel_Data {
 	int temperature;
 	int voltage;
     int enable;
-}__attribute__((packed, aligned(4))) Express_Accel_Data;
+}__attribute__((packed, aligned(4))) Express_Gyro_Data;
 
-typedef struct Express_Accel_Dev_Info {
+typedef struct Express_Gyro_Dev_Info {
 	Express_Status_Info status_info;
 
 	struct iio_dev *gyro_dev;
     struct mutex lock;
 
-	Express_Accel_Data *gyro_dma_data;
+	Express_Gyro_Data *gyro_dma_data;
 	/*
 	 * Ensure natural alignment for timestamp if present.
 	 * Max length needed: 5 channels * 4 bytes each + 4 bytes padding + 8 byte ts.
@@ -95,13 +95,32 @@ typedef struct Express_Accel_Dev_Info {
 	 * long as the timestamp is still aligned to 8 bytes.
 	 */
 	__le32 buf[8] __aligned(8);
-} Express_Accel_Dev_Info;
+} Express_Gyro_Dev_Info;
 
-static Express_Accel_Dev_Info static_dev_info;
+static Express_Gyro_Dev_Info static_dev_info;
+
+static void express_gyro_read_worker(struct work_struct *private);
+
+static DECLARE_WORK(express_gyro_wq, express_gyro_read_worker);
+
+static void express_gyro_read_worker(struct work_struct *private)
+{
+    Express_Gyro_Data *data = iio_priv(static_dev_info.gyro_dev);
+	mutex_lock(&(static_dev_info.lock));
+    data->x = static_dev_info.gyro_dma_data->x;
+    data->y = static_dev_info.gyro_dma_data->y;
+    data->z = static_dev_info.gyro_dma_data->z;
+    data->scale = static_dev_info.gyro_dma_data->scale;
+    data->sample_hz = static_dev_info.gyro_dma_data->sample_hz;
+	data->temperature = static_dev_info.gyro_dma_data->temperature;
+	data->voltage = static_dev_info.gyro_dma_data->voltage;
+	printk("express_gyro_irq_handle::%d %d %d, %d, %d",data->x, data->y, data->z, data->scale,data->sample_hz);
+	mutex_unlock(&(static_dev_info.lock));
+}
 
 static void express_gyro_enable(bool enable)
 {
-    Express_Accel_Data *data = iio_priv(static_dev_info.gyro_dev);
+    Express_Gyro_Data *data = iio_priv(static_dev_info.gyro_dev);
 	mutex_lock(&(static_dev_info.lock));
     data->enable = enable;
 	mutex_unlock(&(static_dev_info.lock));
@@ -113,7 +132,7 @@ static int express_gyro_read_raw(struct iio_dev *indio_dev,
 				int *val, int *val2, long mask)
 {
 	int res = -EINVAL;
-    Express_Accel_Data *data = iio_priv(indio_dev);
+    Express_Gyro_Data *data = iio_priv(indio_dev);
 	mutex_lock(&(static_dev_info.lock));
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW:
@@ -197,7 +216,6 @@ static int express_gyro_write_raw(struct iio_dev *indio_dev,
 	 */
 	if (mask == IIO_CHAN_INFO_CALIBBIAS)
 	{
-		printk("express_gyro_write_raw:: %d:%d~~~~~~~~~", chan->address, val);
 		return 0;
 	}
 		
@@ -209,7 +227,7 @@ static irqreturn_t express_gyro_trigger_handler(int irq, void *p)
 {
 	struct iio_poll_func *pf = p;
 	struct iio_dev *indio_dev = pf->indio_dev;
-	struct Express_Accel_Data *data = iio_priv(indio_dev);
+	struct Express_Gyro_Data *data = iio_priv(indio_dev);
 	int i, j = 0;
 
 	for_each_set_bit(i, indio_dev->active_scan_mask, indio_dev->masklength)
@@ -257,7 +275,7 @@ static void express_gyro_probe(struct device *parent)
 				 &express_gyro_driver);
 
 	static_dev_info.gyro_dma_data =
-		kzalloc(sizeof(Express_Accel_Data), GFP_KERNEL);
+		kzalloc(sizeof(Express_Gyro_Data), GFP_KERNEL);
 		
 	if (!static_dev_info.gyro_dma_data)
 	{
@@ -266,7 +284,7 @@ static void express_gyro_probe(struct device *parent)
 	}
     // allocate private memory for iio_device,  
     // use iio_priv() to Extract the point to the struct
-	static_dev_info.gyro_dev = iio_device_alloc(sizeof(Express_Accel_Data));
+	static_dev_info.gyro_dev = iio_device_alloc(sizeof(Express_Gyro_Data));
 	if (!static_dev_info.gyro_dev)
 	{
 		printk("express gyro iio_device_alloc failed!");
@@ -301,7 +319,7 @@ static void express_gyro_probe(struct device *parent)
 
 	register_teleport_DMA_buffer(&(static_dev_info.status_info),
 				     (char *)static_dev_info.gyro_dma_data,
-				     sizeof(Express_Accel_Data),
+				     sizeof(Express_Gyro_Data),
 				     KERNEL_DATA_TYPE);
 
 	static_dev_info.status_info.irq_enable = true;
@@ -314,21 +332,10 @@ static void express_gyro_probe(struct device *parent)
 static void express_gyro_irq_handle(Express_Status_Info *info, int buf_index,
 				       int buf_len, void *private_data)
 {
-    Express_Accel_Data *data = iio_priv(static_dev_info.gyro_dev);
     if (!static_dev_info.status_info.irq_enable) {
 		return;
 	}
-	mutex_lock(&(static_dev_info.lock));
-    data->x = static_dev_info.gyro_dma_data->x;
-    data->y = static_dev_info.gyro_dma_data->y;
-    data->z = static_dev_info.gyro_dma_data->z;
-    data->scale = static_dev_info.gyro_dma_data->scale;
-    data->sample_hz = static_dev_info.gyro_dma_data->sample_hz;
-	data->temperature = static_dev_info.gyro_dma_data->temperature;
-	data->voltage = static_dev_info.gyro_dma_data->voltage;
-	printk("express_gyro_irq_handle::%d %d %d, %d, %d",data->x, data->y, data->z, data->scale,data->sample_hz);
-	mutex_unlock(&(static_dev_info.lock));
-
+	schedule_work(&express_gyro_wq);
 	return;
 }
 
