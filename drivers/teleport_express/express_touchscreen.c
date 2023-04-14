@@ -54,20 +54,21 @@ static int express_touchscreen_open(struct input_dev *dev)
 	int sleep_cnt = 0;
 	if (static_dev_info.status_info.irq_enable) {
 		pr_err("open touchscreen error : open again! %d",
-	       static_dev_info.status_info.irq_is_set);
+		       static_dev_info.status_info.irq_is_set);
 		return 0;
 	}
 
 	static_dev_info.status_info.irq_enable = true;
-	while (atomic_cmpxchg((atomic_t *)&(static_dev_info.status_info.irq_is_set),
-			      0, 1) != 0 &&
+	while (atomic_cmpxchg(
+		       (atomic_t *)&(static_dev_info.status_info.irq_is_set), 0,
+		       1) != 0 &&
 	       sleep_cnt < 1000) {
 		msleep(10);
 		sleep_cnt++;
 	}
 
 	pr_debug("open touchscreen %d sleep_cnt %d",
-	       static_dev_info.status_info.irq_is_set, sleep_cnt);
+		 static_dev_info.status_info.irq_is_set, sleep_cnt);
 	if (sleep_cnt >= 1000) {
 		pr_err("open touchscreen error : wait for irq_is_set==0 too long !");
 		return -EFAULT;
@@ -86,7 +87,8 @@ static void express_touchscreen_close(struct input_dev *dev)
 	}
 	static_dev_info.status_info.irq_enable = false;
 	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
-	pr_debug("close touchscreen %d", static_dev_info.status_info.irq_is_set);
+	pr_debug("close touchscreen %d",
+		 static_dev_info.status_info.irq_is_set);
 }
 
 /**
@@ -129,7 +131,7 @@ static void express_touchscreen_init(struct device *parent)
 	// input->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
 
 	pr_debug(DEBUG_HEAD "width %d height %d", static_prop.width,
-	       static_prop.height);
+		 static_prop.height);
 
 	input_set_abs_params(input, ABS_MT_POSITION_X, 0, static_prop.width, 0,
 			     0);
@@ -178,10 +180,10 @@ static void express_touchscreen_irq_handle(Express_Status_Info *info,
 {
 	int i = 0;
 	pr_debug(DEBUG_HEAD
-	       "get touch data x %d y %d is_touched %d index %d buf_len %d",
-	       static_dev_info.data->touch_x[0],
-	       static_dev_info.data->touch_y[0],
-	       static_dev_info.data->is_touched[0], buf_index, buf_len);
+		 "get touch data x %d y %d is_touched %d index %d buf_len %d",
+		 static_dev_info.data->touch_x[0],
+		 static_dev_info.data->touch_y[0],
+		 static_dev_info.data->is_touched[0], buf_index, buf_len);
 
 	if (!static_dev_info.status_info.irq_enable) {
 		return;

@@ -655,7 +655,6 @@ static int express_bridge_release(struct inode *inode, struct file *filp)
 
 	atomic_sub(1, (atomic_t *)&now_opening_num);
 
-
 	pr_debug(DEBUG_HEAD "bridge file ready close ok %llx", (u64)info);
 
 	return 0;
