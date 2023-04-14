@@ -717,7 +717,8 @@ static void express_gps_probe(struct device *parent)
 				TTY_DRIVER_REAL_RAW |
 				TTY_DRIVER_UNNUMBERED_NODE);
 	if (IS_ERR(static_dev_info.express_gps_tty_driver))
-				return PTR_ERR(static_dev_info.express_gps_tty_driver);
+        return;
+    // return PTR_ERR(static_dev_info.express_gps_tty_driver);
 
 	if (!static_dev_info.express_gps_tty_driver)
 		return;
