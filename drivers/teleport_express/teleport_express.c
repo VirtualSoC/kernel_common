@@ -40,6 +40,11 @@
 #include <uapi/asm-generic/ioctl.h>
 #include <asm/compat.h>
 
+#include <linux/umh.h>
+#include <linux/string.h>
+#include <linux/types.h>
+#include <linux/security.h>
+
 #define DEBUG_HEAD "teleport_express "
 
 //把这个注释取消就能在dmesg的输出里打印消息
@@ -145,7 +150,7 @@ static Teleport_Express teleport_express_singleton;
 
 static struct device *teleport_express_device;
 
-static u32 host_mem_speed = 0;
+static __u32 host_mem_speed = 0;
 
 static void *null_ptr = &host_mem_speed;
 
@@ -893,6 +898,8 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 
 	int sync_t = 0;
 
+	int wait_us = 1;
+
 	volatile unsigned int *num_free_ptr;
 
 	int err = 0;
@@ -928,6 +935,7 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 		spin_unlock(
 			&teleport_express_singleton.queue_lock[queue_index]);
 		// up(&teleport_express_singleton.queue_lock);
+
 		if (wait_event_interruptible(
 			    teleport_express_singleton.ack_queue,
 			    *num_free_ptr >= para_num + 1) < 0) {
@@ -1022,22 +1030,34 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 			// 	       "sync wait return flag %llu thread_id %llu",
 			// 	       flag_buf->flag, flag_buf->thread_id);
 			// }
-			express_printf(
+			pr_debug(
 				DEBUG_HEAD
-				"sync wait return flag %llu thread_id %llu",
-				flag_buf->flag, flag_buf->thread_id);
+				"sync wait return flag %llu thread_id %llu id %llx %llx err %d us %d",
+				flag_buf->flag, flag_buf->thread_id,
+				(u64)flag_buf->id,
+				(u64)FUN_HAS_LONG_WAIT(flag_buf->id), err,
+				wait_us);
+
+			if (FUN_HAS_LONG_WAIT(flag_buf->id)) {
+				wait_us = 1000;
+			}
 
 			if (wait_event_interruptible_timeout(
 				    teleport_express_singleton.ack_queue,
-				    flag_buf->flag == 1, 1) < 0) {
+				    flag_buf->flag == 1, wait_us) < 0) {
 				//这里用原子操作是为了保证当前这个函数和中断处理的ack函数中，只有其中一个能够释放这些数据
+
+				//这里设置为2是为了让host端那些正在阻塞于外部输入的调用能够被中断，例如bridge设备监听外部连接时，
+				//虚拟机内部程序被强制中断关闭时，外部必须要知道此时不能继续阻塞了
+				//更新：bridge使用全异步机制，这个地方没用上
+				flag_buf->flag = 2;
+
 				if (atomic_cmpxchg(
 					    (atomic_t *)&(flag_buf->touch), 0,
 					    1) == 1) {
-					express_printf(
-						DEBUG_HEAD
-						"release when wait interrupt thread_id %llu",
-						flag_buf->thread_id);
+					printk(DEBUG_HEAD
+					       "release when wait interrupt thread_id %llu",
+					       flag_buf->thread_id);
 
 					release_flag_buf(flag_buf, true);
 				}
@@ -1097,6 +1117,7 @@ static int out_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 	}
 	// }
 
+	express_printf("out_ack_handle info %llx", (u64)flag_buf->status_info);
 	refresh_mem_speed(flag_buf);
 
 	// express_printf(DEBUG_HEAD
@@ -1208,14 +1229,17 @@ static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 
 	int err = 0;
 
-	pr_debug(DEBUG_HEAD "in ack release %llu %llx fun_id %llu", flag_buf->thread_id,
-		       (u64)flag_buf, GET_FUN_ID(flag_buf->id));
-
 	info = flag_buf->status_info;
 
-	if (info != NULL && info->dev != NULL && info->irq_enable &&
-	    info->dev->irq_handle != NULL &&
-	    GET_FUN_ID(flag_buf->id) == EXPRESS_IRQ_FUN_ID) {
+	express_printf(DEBUG_HEAD
+		       "in ack release %llu %llx fun_id %llu info %llx",
+		       flag_buf->thread_id, (u64)flag_buf,
+		       GET_FUN_ID(flag_buf->id), (u64)info);
+
+	if (info != NULL && GET_FUN_ID(flag_buf->id) == EXPRESS_IRQ_FUN_ID &&
+	    info->dev != NULL &&
+	    atomic_read((atomic_t *)&(info->irq_enable)) == 1 &&
+	    info->dev->irq_handle != NULL) {
 		info->dev->irq_handle(info, (int)(flag_buf->ret_data >> 32),
 				      (int)flag_buf->ret_data,
 				      flag_buf->private);
@@ -1247,9 +1271,9 @@ static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 		if (GET_FUN_ID(flag_buf->id) == EXPRESS_IRQ_FUN_ID) {
 			pr_debug(
 				"get irq release %d device_id %llu enable %d %llx",
-				info->irq_cnt, GET_DEVICE_ID(flag_buf->id),
+				info->irq_is_set, GET_DEVICE_ID(flag_buf->id),
 				(int)info->irq_enable, (u64)flag_buf);
-			atomic_sub(1, (atomic_t *)&(info->irq_cnt));
+			atomic_set((atomic_t *)&(info->irq_is_set), 0);
 		}
 		release_flag_buf(flag_buf, false);
 	}
@@ -1324,13 +1348,27 @@ static void null_ptr_init(void)
 	struct scatterlist sgs[1];
 	int err = 0;
 
-	kiov[0].iov_base = (void *)null_ptr;
+	kiov[0].iov_base = (void *)(((u64)null_ptr) & PAGE_MASK);
 	kiov[0].iov_len = PAGE_SIZE;
 
-	if (get_kernel_pages(kiov, 1, 0, &null_ptr_page) != 1) {
-		pr_err(DEBUG_HEAD "get null_ptr kernel page error\n");
-		return;
-	}
+	express_printf(
+		DEBUG_HEAD
+		"teleport_express null_ptr_init null_ptr %llx kiov %llx null_ptr_page %llx host_mem_speed %llx iov_base %llx\n",
+		(u64)null_ptr, (u64)kiov, (u64)&null_ptr_page,
+		(u64)&host_mem_speed, (u64)kiov[0].iov_base);
+
+	null_ptr_page = vmalloc_to_page(kiov[0].iov_base);
+	get_page(null_ptr_page);
+
+	express_printf(DEBUG_HEAD "get kernel pages ok");
+
+	// kiov[0].iov_base = (void *)null_ptr;
+	// kiov[0].iov_len = PAGE_SIZE;
+
+	// if (get_kernel_pages(kiov, 1, 0, &null_ptr_page) != 1) {
+	// 	pr_err(DEBUG_HEAD "get null_ptr kernel page error\n");
+	// 	return;
+	// }
 
 	sg_init_table(sgs, 1);
 
@@ -1403,6 +1441,84 @@ static void mem_cpy_speed_calc(void)
 	vfree(temp_dst);
 }
 
+static void express_free_argv(struct subprocess_info *info)
+{
+	int i = 0;
+	while (info->argv[i] != NULL) {
+		kfree(info->argv[i]);
+		i++;
+	}
+	kfree(info->argv);
+}
+
+static int call_user_bin(const char *bin_name, bool wait, int argv_num, ...)
+{
+	int data_len = 0;
+
+	va_list args;
+	char **argv;
+	int ret;
+	int i = 0;
+	char *arg;
+
+	struct subprocess_info *info;
+	static char *envp[] = { "HOME=/", "TERM=linux",
+				"PATH=/sbin:/usr/sbin:/bin:/usr/bin", NULL };
+
+	argv = kmalloc(sizeof(char *) * (argv_num + 2), GFP_KERNEL);
+
+	if (argv == NULL) {
+		printk(DEBUG_HEAD " error kmalloc get null");
+		goto argv_null_loc;
+	}
+
+	argv[0] = kstrdup(bin_name, GFP_KERNEL);
+	va_start(args, argv_num);
+	for (i = 0; i < argv_num; i++) {
+		arg = va_arg(args, char *);
+		argv[i + 1] = kstrdup(arg, GFP_KERNEL);
+		if (argv[i + 1] == NULL) {
+			printk(DEBUG_HEAD
+			       " error kmalloc get null when kstrdup arg %s",
+			       arg);
+			goto free_argv_loc;
+		}
+	}
+	argv[argv_num + 1] = NULL;
+	va_end(args);
+
+	info = call_usermodehelper_setup(argv[0], argv, envp, GFP_KERNEL, NULL,
+					 express_free_argv, NULL);
+
+	if (!info) {
+		printk(DEBUG_HEAD " error call_usermodehelper_setup");
+		goto free_argv_loc;
+	}
+
+	return call_usermodehelper_exec(
+		info, (wait ? UMH_WAIT_PROC : UMH_WAIT_EXEC) | UMH_KILLABLE);
+
+free_argv_loc:
+	i = 0;
+	while (argv[i] != NULL) {
+		kfree(argv[i]);
+		i++;
+	}
+	kfree(argv);
+argv_null_loc:
+	return -ENOMEM;
+}
+
+static int express_module_probe(char *mod_name)
+{
+	static char *modprobe_name = "/bin/modprobe";
+	int ret = security_kernel_module_request(mod_name);
+	if (ret)
+		return ret;
+
+	return call_user_bin(modprobe_name, true, 1, mod_name);
+}
+
 static int teleport_express_request_module(void *data)
 {
 	u64 t_buf[4];
@@ -1432,7 +1548,8 @@ static int teleport_express_request_module(void *data)
 
 	//栈上地址由vmalloc产生
 	err = exchange_with_serialize_data(NULL, (char *)t_buf, 8 * 4,
-					   VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
+					   VKERNEL_DATA_TYPE,
+					   VKERNEL_DATA_TYPE);
 	if (err < 0) {
 		pr_err("request_module host len error %d", err);
 		return err;
@@ -1474,11 +1591,19 @@ static int teleport_express_request_module(void *data)
 	temp = express_device_names;
 	name = express_device_names;
 	pr_debug(DEBUG_HEAD "origin request_module %s", name);
+	express_printf(DEBUG_HEAD "origin request_module %s", name);
+	printk("enter modprobe %s", name);
 
-	//最多等待100s
+	if (express_module_name_len == 0) {
+		return 0;
+	}
+
+	//最多等待10s挂载
 	cnt = 1000;
 	while (cnt--) {
-		filp = filp_open("/sbin/modprobe", O_RDONLY, 0);
+		// printk("open modprobe %s", name);
+
+		filp = filp_open("/bin/modprobe", O_RDONLY, 0);
 
 		if (IS_ERR(filp)) {
 			// pr_debug("waiting for modprobe\n");
@@ -1486,10 +1611,10 @@ static int teleport_express_request_module(void *data)
 			filp_close(filp, NULL);
 			break;
 		}
-		msleep(100);
+		msleep(10);
 	}
 	if (cnt == 0) {
-		pr_err("error! cannot find /sbin/modprobe");
+		pr_err("error! cannot find /bin/modprobe");
 		return 0;
 	}
 
@@ -1498,14 +1623,20 @@ static int teleport_express_request_module(void *data)
 		if (*temp == ' ') {
 			*temp = 0;
 			pr_debug("express request_module %s", name);
-			request_ret = request_module(name);
 
-			while (request_ret == 256 && try_cnt < 100) {
-				msleep(100);
+			request_ret = express_module_probe(name);
+			printk("express request_module %s ret %d", name,
+			       request_ret);
+
+			while (request_ret == 256 && try_cnt < 1000) {
+				msleep(10);
 				// pr_debug("try request_module %s", name);
-				request_ret = request_module(name);
+				request_ret = express_module_probe(name);
 				try_cnt++;
-				if (try_cnt % 10 == 0) {
+
+				// printk("express request_module %s ret %d", name, request_ret);
+
+				if (try_cnt % 100 == 0) {
 					pr_err("request_module %s failed try %d",
 					       name, try_cnt);
 				}
@@ -1663,7 +1794,6 @@ int register_teleport_DMA_buffer(Express_Status_Info *info, char *buf,
 
 	ensure_data_in_page(buf, len, data_type);
 
-
 	flag_buf = alloc_flag_buf(info);
 
 	flag_buf->id = DEVICE_FUN_ID(info->dev->device_id,
@@ -1787,6 +1917,8 @@ int register_teleport_irq(Express_Status_Info *info, void *private_data)
 
 	virtqueue_notify(teleport_express_singleton.in_express_virtqueue);
 
+	atomic_set((atomic_t *)&(info->irq_is_set), 1);
+
 	pr_debug("register sync ok device_id %d flag_buf %llx",
 		 info->dev->device_id, (u64)flag_buf);
 	return err;
@@ -1822,9 +1954,9 @@ int release_all_teleport_irq(Express_Status_Info *info, void *private_data)
 }
 EXPORT_SYMBOL(release_all_teleport_irq);
 
-void send_fun_id_with_explicit_notify(Express_Status_Info *info, void *private_data, u64 id)
+void send_fun_id_with_explicit_notify(Express_Status_Info *info,
+				      void *private_data, u64 id)
 {
-
 	Teleport_Express_Flag_Buf *flag_buf = alloc_flag_buf(info);
 
 	int err;
@@ -1849,7 +1981,6 @@ void send_fun_id_with_explicit_notify(Express_Status_Info *info, void *private_d
 	pr_debug("register sync ok device_id %d flag_buf %llx",
 		 info->dev->device_id, (u64)flag_buf);
 
-
 	if (atomic_cmpxchg((atomic_t *)&vq_is_notifying, 0, 1) == 0) {
 		virtqueue_notify(
 			teleport_express_singleton.out_express_virtqueue);
@@ -1858,7 +1989,6 @@ void send_fun_id_with_explicit_notify(Express_Status_Info *info, void *private_d
 	return;
 }
 EXPORT_SYMBOL(send_fun_id_with_explicit_notify);
-
 
 void register_teleport_sync(void)
 {
@@ -1872,7 +2002,8 @@ void register_teleport_sync(void)
 EXPORT_SYMBOL(register_teleport_sync);
 
 int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
-				     size_t len, int data_type, int ptr_mem_type)
+				     size_t len, int data_type,
+				     int ptr_mem_type)
 {
 	// int i = 0;
 	//然后将buf地址放入到queue中传到对端
@@ -1893,8 +2024,10 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 	if (data_type == USER_DATA_TYPE) {
 		int success = access_ok(VERIFY_WRITE, buf, len);
 		if (!success || len % 8 != 0) {
-			express_printf(DEBUG_HEAD "access address error %d or len %d error\n",
-			      success, len);
+			express_printf(
+				DEBUG_HEAD
+				"access address error %d or len %d error\n",
+				success, len);
 			return -EFAULT;
 		}
 	}
@@ -1909,8 +2042,8 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 
 		flag_buf = alloc_flag_buf(info);
 
-		resolve_num =
-			resolve_para_data(flag_buf, buf, remain_len, data_type, ptr_mem_type);
+		resolve_num = resolve_para_data(flag_buf, buf, remain_len,
+						data_type, ptr_mem_type);
 
 		if (resolve_num < 0) {
 			release_flag_buf(flag_buf, true);
@@ -1945,7 +2078,6 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 }
 EXPORT_SYMBOL(exchange_with_serialize_data);
 
-
 void express_status_info_init(Express_Status_Info *info,
 			      const Express_Dev *dev_info)
 {
@@ -1972,7 +2104,7 @@ void express_status_info_init(Express_Status_Info *info,
 		info->host_cpy_time[i] = 1;
 	}
 
-	info->irq_enable = false;
+	atomic_set((atomic_t *)&(info->irq_enable), 0);
 
 	info->dev = dev_info;
 	info->unique_id = 0;

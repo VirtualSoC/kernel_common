@@ -225,6 +225,8 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 		return -EFAULT;
 	}
 
+	filp->private_data = NULL;
+
 	if(info->device_id == 0)
 	{
 		kfree(info);
@@ -282,17 +284,30 @@ static void express_cdev_init(struct device *parent)
 	dev_t my_dev;
 	int major;
 	struct class *cls;
+	
+	int ret = 0;
+
+	printk(DEBUG_HEAD "create express chardev");
 
 
 	//动态申请字符设备主设备号
-	alloc_chrdev_region(&my_dev, 0, 1, "teleport_express");
+	ret = alloc_chrdev_region(&my_dev, 0, 1, "teleport_express");
+
+	printk(DEBUG_HEAD "alloc_chrdev_region ret %d", ret);
 
 	major = MAJOR(my_dev);
 	express_device_major = major;
 
 	//使用主设备号添加设备，只添加一个次设备
 	cdev_init(&express_char_dev, &fops);
-	cdev_add(&express_char_dev, MKDEV(major, 0), 1);
+
+	express_char_dev.owner = THIS_MODULE;
+
+
+	ret = cdev_add(&express_char_dev, MKDEV(major, 0), 1);
+
+	printk(DEBUG_HEAD "cdev_add ret %d major %d %d", ret, major , MINOR(my_dev));
+
 
 	//下面是替代mknod的操作，在/dev目录下添加一个my_gpu设备
 	cls = class_create(THIS_MODULE, "teleport_express");
@@ -300,9 +315,10 @@ static void express_cdev_init(struct device *parent)
 	// cls->devnode=my_devnode;
 
 	express_cls = cls;
-	device_create(cls, 0, MKDEV(major, 0), 0, "teleport_express");
+	struct device * ret_device = device_create(cls, 0, MKDEV(major, 0), 0, "teleport_express");
 
-	printk("create express chardev");
+	printk(DEBUG_HEAD "create express chardev ok %llx\n",(u64)ret_device);
+
 
 	//express_printf(DEBUG_HEAD"device ready ok\n");
 }
@@ -317,7 +333,7 @@ static void express_cdev_remove(void)
 	express_cls = NULL;
 }
 
-static void express_cdev_release_callback(Express_Status_Info *info)
+static void express_cdev_release_callback(Express_Status_Info *info, void *private_data)
 {
 	Dev_File_Info *file_info = (Dev_File_Info *)info;
 	if (file_info != NULL &&
