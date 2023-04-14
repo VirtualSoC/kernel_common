@@ -57,6 +57,17 @@ static const struct snd_pcm_hardware snd_express_hdmi_capture = {
 	.periods_max =      1024,
 };
 
+static int express_fillbuf(char *buf, int size);
+static void express_mic_read_worker(struct work_struct *private);
+
+static DECLARE_WORK(express_mic_wq, express_mic_read_worker);
+
+static void express_mic_read_worker(struct work_struct *private)
+{
+	mutex_lock(&(static_dev_info.lock));
+    express_fillbuf(static_dev_info.dma_data->buf, static_dev_info.dma_data->size);
+	mutex_unlock(&(static_dev_info.lock));
+}
 static void dsp_buffer_free(struct snd_pcm_substream *substream)
 {
 	vfree(substream->runtime->dma_area);
@@ -344,10 +355,7 @@ static void express_mic_irq_handle(Express_Status_Info *info, int buf_index,
     if (!static_dev_info.status_info.irq_enable) {
 		return;
 	}
-	mutex_lock(&(static_dev_info.lock));
-    express_fillbuf(static_dev_info.dma_data->buf, static_dev_info.dma_data->size);
-	mutex_unlock(&(static_dev_info.lock));
-
+	schedule_work(&express_mic_wq);
 	return;
 }
 
