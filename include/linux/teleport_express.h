@@ -58,8 +58,12 @@
 
 #define FUN_NEED_SYNC(id) (((id) >> 24) & 0x1)
 #define FUN_HAS_HOST_SYNC(id) (((id) >> 24) & 0x2)
+#define FUN_HAS_LONG_WAIT(id) (((id) >> 24) & 0x4)
+
 
 #define SYNC_FUN_ID(id) ((u64)(1L << 24) | id)
+#define LONG_WAIT_FUN_ID(id) ((u64)(1L << 26) | id)
+
 
 #define DEVICE_FUN_ID(device_id, id) (((u64)device_id << 32) | id)
 
@@ -120,7 +124,7 @@ typedef struct Express_Status_Info {
 
 	bool ack_enable;
 
-	int irq_cnt;
+	int irq_is_set;
 
 	int cpy_loc;
 	u64 cpy_size[5];

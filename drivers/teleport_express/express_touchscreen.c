@@ -54,12 +54,12 @@ static int express_touchscreen_open(struct input_dev *dev)
 	int sleep_cnt = 0;
 	if (static_dev_info.status_info.irq_enable) {
 		pr_err("open touchscreen error : open again! %d",
-	       static_dev_info.status_info.irq_cnt);
+	       static_dev_info.status_info.irq_is_set);
 		return 0;
 	}
 
 	static_dev_info.status_info.irq_enable = true;
-	while (atomic_cmpxchg((atomic_t *)&(static_dev_info.status_info.irq_cnt),
+	while (atomic_cmpxchg((atomic_t *)&(static_dev_info.status_info.irq_is_set),
 			      0, 1) != 0 &&
 	       sleep_cnt < 1000) {
 		msleep(10);
@@ -67,8 +67,9 @@ static int express_touchscreen_open(struct input_dev *dev)
 	}
 
 	pr_debug("open touchscreen %d sleep_cnt %d",
-	       static_dev_info.status_info.irq_cnt, sleep_cnt);
+	       static_dev_info.status_info.irq_is_set, sleep_cnt);
 	if (sleep_cnt >= 1000) {
+		pr_err("open touchscreen error : wait for irq_is_set==0 too long !");
 		return -EFAULT;
 	}
 
@@ -85,7 +86,7 @@ static void express_touchscreen_close(struct input_dev *dev)
 	}
 	static_dev_info.status_info.irq_enable = false;
 	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
-	pr_debug("close touchscreen %d", static_dev_info.status_info.irq_cnt);
+	pr_debug("close touchscreen %d", static_dev_info.status_info.irq_is_set);
 }
 
 /**

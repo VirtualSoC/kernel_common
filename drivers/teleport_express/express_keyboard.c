@@ -50,7 +50,7 @@ static int express_keyboard_open(struct input_dev *dev)
 	}
 
 	static_dev_info.status_info.irq_enable = true;
-	while (atomic_cmpxchg((atomic_t *)&(static_dev_info.status_info.irq_cnt),
+	while (atomic_cmpxchg((atomic_t *)&(static_dev_info.status_info.irq_is_set),
 			      0, 1) != 0 &&
 	       sleep_cnt < 1000) {
 		msleep(10);
@@ -58,7 +58,7 @@ static int express_keyboard_open(struct input_dev *dev)
 	}
 
 	pr_debug("open keyboard %d sleep_cnt %d",
-	       static_dev_info.status_info.irq_cnt, sleep_cnt);
+	       static_dev_info.status_info.irq_is_set, sleep_cnt);
 	if (sleep_cnt >= 1000) {
 		return -EFAULT;
 	}
