@@ -24,39 +24,37 @@ enum {
 
 static const struct Express_Dev express_accel_driver;
 
-#define EXPRESS_ACCEL_CHANNEL(reg, axis) {	\
-	.type = IIO_ACCEL,					\
-	.address = reg,						\
-	.modified = 1,						\
-	.channel2 = IIO_MOD_##axis,			\
-	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) | \
-		BIT(IIO_CHAN_INFO_CALIBBIAS),\
-	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE) | \
-		BIT(IIO_CHAN_INFO_SAMP_FREQ),	\
-	.scan_index = reg, 					\
-	.scan_type = {						\
-		.sign = 's',					\
-		.realbits = 32,					\
-		.storagebits = 32,				\
-		.endianness = IIO_LE,			\
-	},									\
-}
+#define EXPRESS_ACCEL_CHANNEL(reg, axis)                                       \
+	{                                                                      \
+		.type = IIO_ACCEL, .address = reg, .modified = 1,              \
+		.channel2 = IIO_MOD_##axis,                                    \
+		.info_mask_separate =                                          \
+			BIT(IIO_CHAN_INFO_RAW) | BIT(IIO_CHAN_INFO_CALIBBIAS), \
+		.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE) |         \
+					    BIT(IIO_CHAN_INFO_SAMP_FREQ),      \
+		.scan_index = reg,                                             \
+		.scan_type = {                                                 \
+			.sign = 's',                                           \
+			.realbits = 32,                                        \
+			.storagebits = 32,                                     \
+			.endianness = IIO_LE,                                  \
+		},                                                             \
+	}
 
-#define EXPRESS_ACCEL_SUPPORT_CHAN(support_type, reg) { \
-	.type = support_type, 				\
-	.indexed = 1,						\
-	.channel = 0, 						\
-	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) | BIT(IIO_CHAN_INFO_SCALE), \
-	.info_mask_shared_by_all = 0, 		\
-	.address = (reg),					\
-	.scan_index = (reg), 				\
-	.scan_type = {						\
-		.sign = 's',					\
-		.realbits = 32,					\
-		.storagebits = 32,				\
-		.endianness = IIO_LE,			\
-	},									\
-}
+#define EXPRESS_ACCEL_SUPPORT_CHAN(support_type, reg)                          \
+	{                                                                      \
+		.type = support_type, .indexed = 1, .channel = 0,              \
+		.info_mask_separate =                                          \
+			BIT(IIO_CHAN_INFO_RAW) | BIT(IIO_CHAN_INFO_SCALE),     \
+		.info_mask_shared_by_all = 0, .address = (reg),                \
+		.scan_index = (reg),                                           \
+		.scan_type = {                                                 \
+			.sign = 's',                                           \
+			.realbits = 32,                                        \
+			.storagebits = 32,                                     \
+			.endianness = IIO_LE,                                  \
+		},                                                             \
+	}
 
 static const struct iio_chan_spec express_accel_channels[] = {
 	EXPRESS_ACCEL_CHANNEL(AXIS_X, X),
@@ -68,26 +66,27 @@ static const struct iio_chan_spec express_accel_channels[] = {
 };
 
 static const unsigned long express_accel_scan_masks[] = {
-	BIT(AXIS_X) | BIT(AXIS_Y) | BIT(AXIS_Z)| BIT(TEMPERATURE)| BIT(VOLTAGE),
+	BIT(AXIS_X) | BIT(AXIS_Y) | BIT(AXIS_Z) | BIT(TEMPERATURE) |
+		BIT(VOLTAGE),
 	0
 };
 
 typedef struct Express_Accel_Data {
-    int x;
-    int y;
-    int z;
+	int x;
+	int y;
+	int z;
 	int scale;
 	int sample_hz;
 	int temperature;
 	int voltage;
-    int enable;
-}__attribute__((packed, aligned(4))) Express_Accel_Data;
+	int enable;
+} __attribute__((packed, aligned(4))) Express_Accel_Data;
 
 typedef struct Express_Accel_Dev_Info {
 	Express_Status_Info status_info;
 
 	struct iio_dev *accel_dev;
-    struct mutex lock;
+	struct mutex lock;
 
 	Express_Accel_Data *accel_dma_data;
 	/*
@@ -105,65 +104,65 @@ static void express_accel_read_worker(struct work_struct *private);
 
 static DECLARE_WORK(express_accel_wq, express_accel_read_worker);
 
-static void express_accel_read_worker(struct work_struct *private){
-    Express_Accel_Data *data = iio_priv(static_dev_info.accel_dev);
+static void express_accel_read_worker(struct work_struct *private)
+{
+	Express_Accel_Data *data = iio_priv(static_dev_info.accel_dev);
 	mutex_lock(&(static_dev_info.lock));
-    data->x = static_dev_info.accel_dma_data->x;
-    data->y = static_dev_info.accel_dma_data->y;
-    data->z = static_dev_info.accel_dma_data->z;
-    data->scale = static_dev_info.accel_dma_data->scale;
-    data->sample_hz = static_dev_info.accel_dma_data->sample_hz;
+	data->x = static_dev_info.accel_dma_data->x;
+	data->y = static_dev_info.accel_dma_data->y;
+	data->z = static_dev_info.accel_dma_data->z;
+	data->scale = static_dev_info.accel_dma_data->scale;
+	data->sample_hz = static_dev_info.accel_dma_data->sample_hz;
 	data->temperature = static_dev_info.accel_dma_data->temperature;
 	data->voltage = static_dev_info.accel_dma_data->voltage;
-	printk("express_accel_irq_handle::%d %d %d, %d, %d",data->x, data->y, data->z, data->scale,data->sample_hz);
+	printk("express_accel_irq_handle::%d %d %d, %d, %d", data->x, data->y,
+	       data->z, data->scale, data->sample_hz);
 	mutex_unlock(&(static_dev_info.lock));
 }
 
 static void express_accel_enable(bool enable)
 {
-    Express_Accel_Data *data = iio_priv(static_dev_info.accel_dev);
+	Express_Accel_Data *data = iio_priv(static_dev_info.accel_dev);
 	mutex_lock(&(static_dev_info.lock));
-    data->enable = enable;
+	data->enable = enable;
 	mutex_unlock(&(static_dev_info.lock));
-    return ;
+	return;
 }
 
 static int express_accel_read_raw(struct iio_dev *indio_dev,
-				struct iio_chan_spec const *chan,
-				int *val, int *val2, long mask)
+				  struct iio_chan_spec const *chan, int *val,
+				  int *val2, long mask)
 {
 	int res = -EINVAL;
-    Express_Accel_Data *data = iio_priv(indio_dev);
+	Express_Accel_Data *data = iio_priv(indio_dev);
 	mutex_lock(&(static_dev_info.lock));
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW:
 		res = IIO_VAL_INT;
-        switch (chan->address)
-        {
-        case AXIS_X:
-            *val = data->x;
-            break;
-        case AXIS_Y:
-            *val = data->y;
-            break;
-        case AXIS_Z:
-            *val = data->z;
-            break;
+		switch (chan->address) {
+		case AXIS_X:
+			*val = data->x;
+			break;
+		case AXIS_Y:
+			*val = data->y;
+			break;
+		case AXIS_Z:
+			*val = data->z;
+			break;
 		case TEMPERATURE:
 			*val = 1;
 			break;
 		case VOLTAGE:
 			*val = 1;
-			break;   
-        default:
+			break;
+		default:
 			res = -EINVAL;
 			printk("express_accel_read_raw::-EINVAL");
-            break;
-        }
-		break; 
+			break;
+		}
+		break;
 	case IIO_CHAN_INFO_SCALE:
-		switch (chan->address)
-		{
+		switch (chan->address) {
 		case AXIS_X:
 		case AXIS_Y:
 		case AXIS_Z:
@@ -186,30 +185,30 @@ static int express_accel_read_raw(struct iio_dev *indio_dev,
 			printk("express_accel_read_raw::-EINVAL");
 			break;
 		}
-		break; 
+		break;
 	case IIO_CHAN_INFO_CALIBBIAS:
 		/* Calibration not supported. */
 		*val = 0;
 		res = IIO_VAL_INT;
-		break; 
+		break;
 	case IIO_CHAN_INFO_SAMP_FREQ:
 		*val = data->sample_hz / 1000000;
 		*val2 = data->sample_hz % 1000000;
 		res = IIO_VAL_INT_PLUS_MICRO;
-		break; 
+		break;
 	default:
 		res = -EINVAL;
 		printk("express_accel_read_raw::-EINVAL");
-		break; 
+		break;
 	}
 	mutex_unlock(&(static_dev_info.lock));
-	
+
 	return res;
 }
 
 static int express_accel_write_raw(struct iio_dev *indio_dev,
-				      struct iio_chan_spec const *chan,
-				      int val, int val2, long mask)
+				   struct iio_chan_spec const *chan, int val,
+				   int val2, long mask)
 {
 	/*
 	 * Do nothing but don't return an error code to allow calibration
@@ -228,41 +227,41 @@ static irqreturn_t express_accel_trigger_handler(int irq, void *p)
 	struct Express_Accel_Data *data = iio_priv(indio_dev);
 	int i, j = 0;
 
-	for_each_set_bit(i, indio_dev->active_scan_mask, indio_dev->masklength)
-	{
-		printk("express_accel_trigger_handler:: %d~~~~~~~~~",i);
-		switch(i){
-			case AXIS_X:
-				static_dev_info.buf[j++] = data->x;
+	for_each_set_bit (i, indio_dev->active_scan_mask,
+			  indio_dev->masklength) {
+		printk("express_accel_trigger_handler:: %d~~~~~~~~~", i);
+		switch (i) {
+		case AXIS_X:
+			static_dev_info.buf[j++] = data->x;
 			break;
-			case AXIS_Y:
-				static_dev_info.buf[j++] = data->y;
+		case AXIS_Y:
+			static_dev_info.buf[j++] = data->y;
 			break;
-			case AXIS_Z:
-				static_dev_info.buf[j++] = data->z;
+		case AXIS_Z:
+			static_dev_info.buf[j++] = data->z;
 			break;
-			case TEMPERATURE:
-				static_dev_info.buf[j++] = data->temperature;
+		case TEMPERATURE:
+			static_dev_info.buf[j++] = data->temperature;
 			break;
-			case VOLTAGE:
-				static_dev_info.buf[j++] = data->voltage;
+		case VOLTAGE:
+			static_dev_info.buf[j++] = data->voltage;
 			break;
-			default :
-				goto err;
+		default:
+			goto err;
 			break;
 		}
 	}
 
 	iio_push_to_buffers_with_timestamp(indio_dev, static_dev_info.buf,
 					   iio_get_time_ns(indio_dev));
-err:				   
+err:
 	iio_trigger_notify_done(indio_dev->trig);
 	return IRQ_HANDLED;
 }
 
 static const struct iio_info express_accel_info = {
-	.read_raw	= express_accel_read_raw,
-	.write_raw  = express_accel_write_raw,
+	.read_raw = express_accel_read_raw,
+	.write_raw = express_accel_write_raw,
 };
 
 static void express_accel_probe(struct device *parent)
@@ -274,18 +273,17 @@ static void express_accel_probe(struct device *parent)
 
 	static_dev_info.accel_dma_data =
 		kzalloc(sizeof(Express_Accel_Data), GFP_KERNEL);
-		
-	if (!static_dev_info.accel_dma_data)
-	{
+
+	if (!static_dev_info.accel_dma_data) {
 		printk("express accel accel_dma_data alloc failed!");
 		// return -ENOMEM;
 		return;
 	}
-    // allocate private memory for iio_device,  
-    // use iio_priv() to Extract the point to the struct
-	static_dev_info.accel_dev = iio_device_alloc(sizeof(Express_Accel_Data));
-	if (!static_dev_info.accel_dev)
-	{
+	// allocate private memory for iio_device,
+	// use iio_priv() to Extract the point to the struct
+	static_dev_info.accel_dev =
+		iio_device_alloc(sizeof(Express_Accel_Data));
+	if (!static_dev_info.accel_dev) {
 		printk("express accel iio_device_alloc failed!");
 		// return -ENOMEM;
 		return;
@@ -297,11 +295,14 @@ static void express_accel_probe(struct device *parent)
 	static_dev_info.accel_dev->info = &express_accel_info;
 	static_dev_info.accel_dev->modes = INDIO_DIRECT_MODE;
 	static_dev_info.accel_dev->channels = express_accel_channels;
-    static_dev_info.accel_dev->num_channels = ARRAY_SIZE(express_accel_channels);
-	static_dev_info.accel_dev->available_scan_masks = express_accel_scan_masks;
+	static_dev_info.accel_dev->num_channels =
+		ARRAY_SIZE(express_accel_channels);
+	static_dev_info.accel_dev->available_scan_masks =
+		express_accel_scan_masks;
 
 	express_accel_enable(true);
-	ret = iio_triggered_buffer_setup(static_dev_info.accel_dev, iio_pollfunc_store_time,
+	ret = iio_triggered_buffer_setup(static_dev_info.accel_dev,
+					 iio_pollfunc_store_time,
 					 express_accel_trigger_handler, NULL);
 	if (ret < 0) {
 		printk("express accel trigger buffer failed!");
@@ -332,9 +333,9 @@ static void express_accel_probe(struct device *parent)
 }
 
 static void express_accel_irq_handle(Express_Status_Info *info, int buf_index,
-				       int buf_len, void *private_data)
+				     int buf_len, void *private_data)
 {
-    if (!static_dev_info.status_info.irq_enable) {
+	if (!static_dev_info.status_info.irq_enable) {
 		return;
 	}
 	schedule_work(&express_accel_wq);
@@ -349,11 +350,11 @@ static void express_accel_remove(void)
 
 	iio_triggered_buffer_cleanup(static_dev_info.accel_dev);
 	iio_device_unregister(static_dev_info.accel_dev);
-    iio_device_free(static_dev_info.accel_dev);
+	iio_device_free(static_dev_info.accel_dev);
 
 	express_accel_enable(false);
 	kfree(static_dev_info.accel_dma_data);
-    return;
+	return;
 }
 
 static const struct of_device_id express_accel_of_match[] = {
@@ -362,10 +363,8 @@ static const struct of_device_id express_accel_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, express_accel_of_match);
 
-const struct dev_pm_ops express_accel_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(NULL, NULL)
-	SET_RUNTIME_PM_OPS(NULL, NULL, NULL)
-};
+const struct dev_pm_ops express_accel_pm_ops = { SET_SYSTEM_SLEEP_PM_OPS(
+	NULL, NULL) SET_RUNTIME_PM_OPS(NULL, NULL, NULL) };
 EXPORT_SYMBOL_GPL(express_accel_pm_ops);
 
 static const struct Express_Dev express_accel_driver = {

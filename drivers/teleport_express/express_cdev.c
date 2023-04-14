@@ -51,7 +51,8 @@ static const struct Express_Dev express_cdev_driver;
 static int express_cdev_open(struct inode *inode, struct file *filp)
 {
 	Dev_File_Info *file_info = kmalloc(sizeof(Dev_File_Info), GFP_KERNEL);
-	express_status_info_init(&(file_info->status_info), &express_cdev_driver);
+	express_status_info_init(&(file_info->status_info),
+				 &express_cdev_driver);
 
 	express_printf(DEBUG_HEAD "file open by %d %d", current->pid,
 		       current->tgid);
@@ -88,11 +89,11 @@ static ssize_t express_cdev_read(struct file *filp, char __user *buf,
 }
 
 static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
-			      unsigned long arg)
+			       unsigned long arg)
 {
 	struct page *now_one_page;
 	int page_num;
-	
+
 	if (_IOC_TYPE(cmd) != IOC_MAGIC) {
 		pr_err("[%s] command type [%c] error!\n", __func__,
 		       _IOC_TYPE(cmd));
@@ -115,8 +116,8 @@ static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 
 	switch (cmd) {
 	case IOC_PIN_ONE_PAGE: {
-		page_num = get_user_pages_fast(((u64)arg) & PAGE_MASK, 1,
-						   false, &now_one_page);
+		page_num = get_user_pages_fast(((u64)arg) & PAGE_MASK, 1, false,
+					       &now_one_page);
 		if (page_num == 1) {
 			return 0;
 		} else {
@@ -126,9 +127,8 @@ static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 		}
 	} break;
 	case IOC_PUT_ONE_PAGE: {
-		
-		page_num = get_user_pages_fast(((u64)arg) & PAGE_MASK, 1,
-						   false, &now_one_page);
+		page_num = get_user_pages_fast(((u64)arg) & PAGE_MASK, 1, false,
+					       &now_one_page);
 		if (page_num == 1) {
 			put_page(now_one_page);
 			put_page(now_one_page);
@@ -149,7 +149,7 @@ static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 }
 
 static long express_cdev_compat_ioctl(struct file *filp, unsigned int cmd,
-				     unsigned long arg)
+				      unsigned long arg)
 {
 	void __user *arg64 = compat_ptr(arg);
 	return express_cdev_ioctl(filp, cmd, (unsigned long)arg64);
@@ -193,8 +193,10 @@ static ssize_t express_cdev_write(struct file *filp, const char __user *buf,
 		return -EINVAL;
 	}
 
-	write_cnt = exchange_with_serialize_data(
-		(Express_Status_Info *)file_info, (char *)buf, len, USER_DATA_TYPE, USER_DATA_TYPE);
+	write_cnt =
+		exchange_with_serialize_data((Express_Status_Info *)file_info,
+					     (char *)buf, len, USER_DATA_TYPE,
+					     USER_DATA_TYPE);
 	if (write_cnt > 0) {
 		atomic_add(write_cnt, (atomic_t *)&(file_info->ref_counter));
 	}
@@ -227,8 +229,7 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 
 	filp->private_data = NULL;
 
-	if(info->device_id == 0)
-	{
+	if (info->device_id == 0) {
 		kfree(info);
 		return 0;
 	}
@@ -237,7 +238,8 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 	t_buf[1] = 0;
 
 	err = exchange_with_serialize_data((Express_Status_Info *)info,
-					       (char *)t_buf, 16, VKERNEL_DATA_TYPE, KERNEL_DATA_TYPE);
+					   (char *)t_buf, 16, VKERNEL_DATA_TYPE,
+					   KERNEL_DATA_TYPE);
 
 	atomic_add(1, (atomic_t *)&(info->ref_counter));
 	info->should_free = 1;
@@ -284,11 +286,10 @@ static void express_cdev_init(struct device *parent)
 	dev_t my_dev;
 	int major;
 	struct class *cls;
-	
+
 	int ret = 0;
 
 	printk(DEBUG_HEAD "create express chardev");
-
 
 	//动态申请字符设备主设备号
 	ret = alloc_chrdev_region(&my_dev, 0, 1, "teleport_express");
@@ -303,11 +304,10 @@ static void express_cdev_init(struct device *parent)
 
 	express_char_dev.owner = THIS_MODULE;
 
-
 	ret = cdev_add(&express_char_dev, MKDEV(major, 0), 1);
 
-	printk(DEBUG_HEAD "cdev_add ret %d major %d %d", ret, major , MINOR(my_dev));
-
+	printk(DEBUG_HEAD "cdev_add ret %d major %d %d", ret, major,
+	       MINOR(my_dev));
 
 	//下面是替代mknod的操作，在/dev目录下添加一个my_gpu设备
 	cls = class_create(THIS_MODULE, "teleport_express");
@@ -315,10 +315,10 @@ static void express_cdev_init(struct device *parent)
 	// cls->devnode=my_devnode;
 
 	express_cls = cls;
-	struct device * ret_device = device_create(cls, 0, MKDEV(major, 0), 0, "teleport_express");
+	struct device *ret_device =
+		device_create(cls, 0, MKDEV(major, 0), 0, "teleport_express");
 
-	printk(DEBUG_HEAD "create express chardev ok %llx\n",(u64)ret_device);
-
+	printk(DEBUG_HEAD "create express chardev ok %llx\n", (u64)ret_device);
 
 	//express_printf(DEBUG_HEAD"device ready ok\n");
 }
@@ -333,7 +333,8 @@ static void express_cdev_remove(void)
 	express_cls = NULL;
 }
 
-static void express_cdev_release_callback(Express_Status_Info *info, void *private_data)
+static void express_cdev_release_callback(Express_Status_Info *info,
+					  void *private_data)
 {
 	Dev_File_Info *file_info = (Dev_File_Info *)info;
 	if (file_info != NULL &&

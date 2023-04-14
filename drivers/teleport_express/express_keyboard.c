@@ -50,15 +50,16 @@ static int express_keyboard_open(struct input_dev *dev)
 	}
 
 	static_dev_info.status_info.irq_enable = true;
-	while (atomic_cmpxchg((atomic_t *)&(static_dev_info.status_info.irq_is_set),
-			      0, 1) != 0 &&
+	while (atomic_cmpxchg(
+		       (atomic_t *)&(static_dev_info.status_info.irq_is_set), 0,
+		       1) != 0 &&
 	       sleep_cnt < 1000) {
 		msleep(10);
 		sleep_cnt++;
 	}
 
 	pr_debug("open keyboard %d sleep_cnt %d",
-	       static_dev_info.status_info.irq_is_set, sleep_cnt);
+		 static_dev_info.status_info.irq_is_set, sleep_cnt);
 	if (sleep_cnt >= 1000) {
 		return -EFAULT;
 	}
@@ -75,15 +76,14 @@ static void express_keyboard_close(struct input_dev *dev)
 	pr_debug("close keyboard");
 }
 
-
 static void express_keyboard_init(struct device *parent)
 {
 	struct input_dev *input = input_allocate_device();
 	int err = -ENOMEM;
 	int i = 1;
 
-	express_status_info_init(&(static_dev_info.status_info), &express_keyboard_driver);
-
+	express_status_info_init(&(static_dev_info.status_info),
+				 &express_keyboard_driver);
 
 	input->name = "Express Keyboard";
 
