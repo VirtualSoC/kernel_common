@@ -141,7 +141,7 @@ static const struct power_supply_desc express_battery_desc = {
 	.properties = express_battery_props,
 	.num_properties = ARRAY_SIZE(express_battery_props),
 	.get_property = express_battery_get_property,
-	.name = "express_battery",
+	.name = "battery",
 	.type = POWER_SUPPLY_TYPE_BATTERY,
 };
 
@@ -149,7 +149,7 @@ static const struct power_supply_desc express_ac_desc = {
 	.properties = express_ac_props,
 	.num_properties = ARRAY_SIZE(express_ac_props),
 	.get_property = express_ac_get_property,
-	.name = "express_ac",
+	.name = "ac",
 	.type = POWER_SUPPLY_TYPE_MAINS,
 };
 
@@ -219,12 +219,12 @@ static void express_battery_irq_handle(Express_Status_Info *info, int buf_index,
 	if (static_dev_info.battery_data->status_changed &
 	    BATTERY_STATUS_CHANGED) {
 		power_supply_changed(static_dev_info.battery);
-		printk("battery changed");
+		// printk("battery changed");
 	}
 
 	if (static_dev_info.battery_data->status_changed & AC_STATUS_CHANGED) {
 		power_supply_changed(static_dev_info.ac);
-		printk("ac changed");
+		// printk("ac changed");
 	}
 
 	static_dev_info.battery_data->status_changed = 0;

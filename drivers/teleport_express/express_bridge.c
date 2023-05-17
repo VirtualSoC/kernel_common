@@ -8,6 +8,7 @@
 #include <asm/ioctl.h>
 #include <uapi/asm-generic/ioctl.h>
 #include <asm/compat.h>
+#include <linux/compat.h>
 #include <linux/ioctl.h>
 #include <linux/mm.h>
 #include <linux/poll.h>
@@ -36,8 +37,8 @@ typedef struct {
 
 	wait_queue_head_t read_queue;
 
-	int should_free;
-	int ref_counter;
+	// int should_free;
+	// int ref_counter;
 	int status_id;
 	int connect_id;
 
@@ -110,7 +111,7 @@ static int express_bridge_bind(Dev_File_Info *bridge_dev_file_info, int bind_id)
 		return err;
 	}
 
-	atomic_add(1, (atomic_t *)&(bridge_dev_file_info->ref_counter));
+	// atomic_add(1, (atomic_t *)&(bridge_dev_file_info->ref_counter));
 
 	if (bind_id_end != bind_id) {
 		pr_debug(DEBUG_HEAD " bind port change to %d from %d",
@@ -150,7 +151,7 @@ static int express_bridge_connect(Dev_File_Info *bridge_dev_file_info,
 		return err;
 	}
 
-	atomic_add(1, (atomic_t *)&(bridge_dev_file_info->ref_counter));
+	// atomic_add(1, (atomic_t *)&(bridge_dev_file_info->ref_counter));
 
 	if (connect_id_end != connect_id) {
 		pr_err("express_bridge_connect exit with -EPERM %d %d",
@@ -342,12 +343,12 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 				return 0;
 			}
-			if (file_info->should_free == 1) {
-				pr_err("+express_bridge_read ok status %d %llx EINTR",
-				       file_info->status_id, (u64)file_info);
+			// if (file_info->should_free == 1) {
+			// 	pr_err("+express_bridge_read ok status %d %llx EINTR",
+			// 	       file_info->status_id, (u64)file_info);
 
-				return -EINTR;
-			}
+			// 	return -EINTR;
+			// }
 		}
 		// printk(DEBUG_HEAD "now read_loc %d now wirte_loc %d",
 		//        read_data->guest_read_loc, read_data->host_write_loc);
@@ -424,12 +425,12 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 				return EINTR;
 			}
-			if (file_info->should_free == 1) {
-				pr_err("+express_bridge_read interrupt status %d %llx",
-				       file_info->status_id, (u64)file_info);
+			// if (file_info->should_free == 1) {
+			// 	pr_err("+express_bridge_read interrupt status %d %llx",
+			// 	       file_info->status_id, (u64)file_info);
 
-				return -EINTR;
-			}
+			// 	return -EINTR;
+			// }
 		}
 
 		now_copy_ret = copy_to_user(
@@ -500,7 +501,7 @@ static ssize_t express_bridge_write(struct file *filp, const char __user *buf,
 		return err;
 	}
 
-	atomic_add(1, (atomic_t *)&(file_info->ref_counter));
+	// atomic_add(1, (atomic_t *)&(file_info->ref_counter));
 
 	return len;
 }
@@ -519,12 +520,12 @@ static unsigned int express_bridge_poll(struct file *file, poll_table *wait)
 		poll_wait(file, &file_info->read_queue, wait);
 		pr_debug(DEBUG_HEAD "poll CONNECTED_STATUS %llx", (u64)file);
 
-		if (file_info->should_free == 1) {
-			pr_err("+express_bridge_poll status err %d %llx",
-			       file_info->status_id, (u64)file_info);
+		// if (file_info->should_free == 1) {
+		// 	pr_err("+express_bridge_poll status err %d %llx",
+		// 	       file_info->status_id, (u64)file_info);
 
-			return POLLERR;
-		}
+		// 	return POLLERR;
+		// }
 
 		mask |= POLLOUT | POLLWRNORM;
 
@@ -586,7 +587,7 @@ static int express_bridge_release(struct inode *inode, struct file *filp)
 	// 避免文件被关闭两次
 	filp->private_data = NULL;
 
-	info->should_free = 1;
+	// info->should_free = 1;
 
 	wake_up_all(&info->read_queue);
 
@@ -595,7 +596,7 @@ static int express_bridge_release(struct inode *inode, struct file *filp)
 		 (u64)filp);
 
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_BRIDGE_DEVICE_ID,
-				 SYNC_FUN_ID(BRIDGE_FUN_END));
+				 EXPRESS_TERMINATE_FUN_ID);
 	t_buf[1] = 0;
 
 	atomic_set((atomic_t *)&(info->status_info.irq_enable), 0);
@@ -622,7 +623,7 @@ static int express_bridge_release(struct inode *inode, struct file *filp)
 		return err;
 	}
 
-	// 注意，就算此时ref_counter加1后等于0，也不能认为此时可以释放info，因为可能虚拟中断还没回收完成，得等待中断完全结束后，才能执行释放操作，否则会造成内存越界修改
+	// 注意，不能认为此时可以释放info，因为可能虚拟中断还没回收完成，得等待中断完全结束后，才能执行释放操作，否则会造成内存越界修改
 	// 这里直接等irq完结后才继续下一步操作，保证不出现问题
 	while (atomic_read((atomic_t *)&(info->status_info.irq_is_set)) != 0) {
 		msleep(1);
@@ -634,12 +635,12 @@ static int express_bridge_release(struct inode *inode, struct file *filp)
 		}
 	}
 
-	if (atomic_add_return(1, (atomic_t *)&(info->ref_counter)) == 0) {
-		pr_debug(DEBUG_HEAD "bridge file success close release %llx",
-			 (u64)info);
-		kfree(info);
-		pr_debug(DEBUG_HEAD "bridge file free ok");
-	}
+	// if (atomic_add_return(1, (atomic_t *)&(info->ref_counter)) == 0) {
+	// 	pr_debug(DEBUG_HEAD "bridge file success close release %llx",
+	// 		 (u64)info);
+	kfree(info);
+	// 	pr_debug(DEBUG_HEAD "bridge file free ok");
+	// }
 
 	if (need_release_data != NULL) {
 		pr_debug(DEBUG_HEAD "release DMA %llx status %d size %d",
@@ -752,24 +753,24 @@ static void express_bridge_irq_handle(Express_Status_Info *info, int buf_index,
 	return;
 }
 
-static void express_bridge_release_callback(Express_Status_Info *info,
-					    void *private_data)
-{
-	Dev_File_Info *file_info = (Dev_File_Info *)info;
-	pr_debug("bridge file ref 0 %llx %d %d", (u64)file_info,
-		 (int)atomic_read((atomic_t *)&file_info->ref_counter),
-		 file_info->should_free);
-	if (file_info != NULL &&
-	    atomic_sub_return(1, (atomic_t *)&(file_info->ref_counter)) == 0) {
-		if (file_info->should_free) {
-			pr_debug(DEBUG_HEAD "bridge file success close %llx",
-				 (u64)file_info);
-			kfree(file_info);
-			pr_debug(DEBUG_HEAD "bridge file free ok");
-		}
-	}
-	return;
-}
+// static void express_bridge_release_callback(Express_Status_Info *info,
+// 					    void *private_data)
+// {
+// 	Dev_File_Info *file_info = (Dev_File_Info *)info;
+// 	pr_debug("bridge file ref 0 %llx %d %d", (u64)file_info,
+// 		 (int)atomic_read((atomic_t *)&file_info->ref_counter),
+// 		 file_info->should_free);
+// 	if (file_info != NULL &&
+// 	    atomic_sub_return(1, (atomic_t *)&(file_info->ref_counter)) == 0) {
+// 		if (file_info->should_free) {
+// 			pr_debug(DEBUG_HEAD "bridge file success close %llx",
+// 				 (u64)file_info);
+// 			kfree(file_info);
+// 			pr_debug(DEBUG_HEAD "bridge file free ok");
+// 		}
+// 	}
+// 	return;
+// }
 
 static const struct Express_Dev express_bridge_driver = {
 	.device_id = EXPRESS_BRIDGE_DEVICE_ID,
@@ -778,7 +779,7 @@ static const struct Express_Dev express_bridge_driver = {
 	.probe = express_bridge_init,
 	.remove = express_bridge_remove,
 	.irq_handle = express_bridge_irq_handle,
-	.ack_handle = express_bridge_release_callback,
+	// .ack_handle = express_bridge_release_callback,
 
 };
 
