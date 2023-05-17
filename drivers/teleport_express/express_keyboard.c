@@ -22,7 +22,7 @@
 
 #include <linux/teleport_express.h>
 
-#define MAX_KEY_CODE 128
+#define MAX_KEY_CODE 249
 
 typedef struct Keyboard_Data {
 	bool key[MAX_KEY_CODE];

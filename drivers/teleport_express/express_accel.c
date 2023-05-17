@@ -1,4 +1,5 @@
 #include <linux/kernel.h>
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/of.h>
@@ -279,10 +280,15 @@ static void express_accel_probe(struct device *parent)
 		// return -ENOMEM;
 		return;
 	}
-	// allocate private memory for iio_device,
-	// use iio_priv() to Extract the point to the struct
+// allocate private memory for iio_device,
+// use iio_priv() to Extract the point to the struct
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	static_dev_info.accel_dev =
 		iio_device_alloc(sizeof(Express_Accel_Data));
+#else
+	static_dev_info.accel_dev =
+		iio_device_alloc(parent, sizeof(Express_Accel_Data));
+#endif
 	if (!static_dev_info.accel_dev) {
 		printk("express accel iio_device_alloc failed!");
 		// return -ENOMEM;
