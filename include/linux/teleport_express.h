@@ -56,12 +56,19 @@
 #define GET_DEVICE_ID(id) ((id) >> 32)
 #define GET_FUN_ID(id) ((id)&0xffffff)
 
+// 表示guest端的行为需要同步，且该调用会立即返回，数据不要额外复制保存
 #define FUN_NEED_SYNC(id) (((id) >> 24) & 0x1)
+
+// 表示guest端的行为可以是异步的，而且数据不需要额外复制保存，
+// 但是host操作数据的过程是同步进行的，会直接修改相应数据，因此需要采取其他方式来保证数据能访问到（不会被换出或压缩）
 #define FUN_HAS_HOST_SYNC(id) (((id) >> 24) & 0x2)
+
+// 表示guest端的行为需要同步，但是该调用不会立即返回，需要等待较长时间
 #define FUN_HAS_LONG_WAIT(id) (((id) >> 24) & 0x4)
 
 
 #define SYNC_FUN_ID(id) ((u64)(1L << 24) | id)
+#define HOST_SYNC_FUN_ID(id) ((u64)(1L << 25) | id)
 #define LONG_WAIT_FUN_ID(id) ((u64)(1L << 26) | id)
 
 
@@ -69,10 +76,8 @@
 
 
 #define EXPRESS_CTRL_DEVICE_ID ((u64)0)
-#define EXPRESS_CTRL_FUN_ID ((u64)0)
-
-#define EXPRESS_ANY_DEVICE_ID ((u64)0)
-
+#define EXPRESS_GPU_DEVICE_ID ((u64)1)
+#define EXPRESS_LOG_DEVICE_ID ((u64)2)
 #define EXPRESS_TOUCHSCREEN_DEVICE_ID ((u64)3)
 #define EXPRESS_KEYBOARD_DEVICE_ID ((u64)4)
 #define EXPRESS_BATTERY_DEVICE_ID ((u64)5)
@@ -82,6 +87,8 @@
 #define EXPRESS_GPS_DEVICE_ID ((u64)8)
 #define EXPRESS_MICROPHONE_DEVICE_ID ((u64)9)
 
+#define EXPRESS_DISPLAY_DEVICE_ID ((u64)10)
+
 #define EXPRESS_WIFI_DEVICE_ID ((u64)20)
 
 #define EXPRESS_NET_DEVICE_ID ((u64)30)
@@ -90,6 +97,9 @@
 
 
 #define EXPRESS_TERMINATE_FUN_ID (0)
+#define EXPRESS_GET_DEVICE_NUM_FUN_ID (1)
+#define EXPRESS_GET_DEVICE_NAMES_FUN_ID (2)
+#define EXPRESS_GET_DEVICE_LOG_SETTING_FUN_ID (3)
 
 #define EXPRESS_REGISTER_BUFFER_FUN_ID ((u64)999999)
 #define EXPRESS_IRQ_FUN_ID ((u64)1000000)
@@ -166,6 +176,14 @@ int release_all_teleport_irq(Express_Status_Info *info, void *private_data);
 void send_fun_id_with_explicit_notify(Express_Status_Info *info, void *private_data, u64 id);
 
 void register_teleport_sync(void);
+
+int put_mem_data_page(char *buf, size_t len, int data_type);
+
+int pin_mem_data_page(char *buf, size_t len, int data_type);
+
+int ensure_data_in_page(char *buf, size_t len, int data_type);
+
+int get_data_pages(char *buf, size_t len, int data_type, struct page **pages, int page_num);
 
 // int64_t send_to_host_with_user_data(Express_Dev *dev, char __user *buf, size_t len);
 
