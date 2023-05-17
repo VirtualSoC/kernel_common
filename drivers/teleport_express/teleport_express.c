@@ -9,6 +9,9 @@
 // #define DEBUG
 
 #include <linux/virtio.h>
+// #include "../virtio/virtio_pci_common.h"
+
+#include <linux/version.h>
 
 #include <linux/workqueue.h>
 // #include <linux/delay.h>
@@ -24,12 +27,13 @@
 #include <linux/virtio.h>
 #include <linux/virtio_config.h>
 #include <linux/device.h>
+// #include <linux/pci.h>
 
 #include <linux/cdev.h>
 
-#include <linux/time.h>
-// #include <linux/timer.h>
-// #include <linux/jiffies.h>
+#include <linux/time64.h>
+#include <linux/timer.h>
+#include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/kthread.h>
 // #include <linux/timekeeping.h>
@@ -44,6 +48,14 @@
 #include <linux/string.h>
 #include <linux/types.h>
 #include <linux/security.h>
+
+#include <linux/uio.h>
+
+#include <linux/ktime.h>
+#include <linux/timekeeping.h>
+
+// #include <linux/pm_wakeup.h>
+// #include <linux/pm_wakeirq.h>
 
 #define DEBUG_HEAD "teleport_express "
 
@@ -87,6 +99,8 @@ typedef struct {
 	//用于中断下半部处理的工作任务
 	struct work_struct queue_work[2];
 
+	struct timer_list ack_timer;
+
 	//用于记录irq的标号，保证相关被阻塞的队列能正常运行
 	// int irq_cnt;
 	// int irq_now;
@@ -119,14 +133,19 @@ typedef struct {
 
 	//这个touch不要注释掉，它的作用很重要
 	//由于flag的使用，使得中断和内核函数返回谁先谁后不确定，因此使用touch作为原子量来确定中断和内核函数返回谁先谁后
-	//第一个会设置touch为1，但不会释放ret_buf，第二个发现touch为1就会释放ret_buf，防止出现先内核函数返回并释放了ret_buf，然后中断到达设置已经被释放了的ret_buf->flag的情况出现
+	//第一个会设置touch为1，但不会释放flag_buf，第二个发现touch为1就会释放flag_buf，防止出现先内核函数返回并释放了flag_buf，然后中断到达设置已经被释放了的flag_buf->flag的情况出现
 	int touch;
 
 	// int is_send;
 
 	int need_sync;
 
-	struct timespec send_time;
+	// 增加一个is_interrupt是因为，某些情况下，同步调用的等待会被中断（例如强制退出），导致程序继续执行后面逻辑，例如释放掉status_info
+	// 因此需要加这个标志位，告诉相应的处理函数，不要访问status_info（不过一般来说，只有最后需要terminate的时候，才需要释放status_info
+	// 所以也加入了id判断
+	int is_interrupt;
+
+	struct timespec64 send_time;
 
 	void **header_pages;
 	struct page *self_page;
@@ -248,7 +267,7 @@ static void kernel_mem_free(void *ptr, int type, size_t size)
 	return;
 }
 
-static int ensure_data_in_page(char *buf, size_t len, int data_type)
+int ensure_data_in_page(char *buf, size_t len, int data_type)
 {
 	char a;
 	int ret = 0;
@@ -280,6 +299,7 @@ static int ensure_data_in_page(char *buf, size_t len, int data_type)
 
 	return ret;
 }
+EXPORT_SYMBOL(ensure_data_in_page);
 
 /**
  * @brief 将用户态的数据对应的内存页表号提取出来存放到pages中，同时利用这些page生成scatterlist数组然后返回
@@ -332,10 +352,11 @@ static struct scatterlist *add_buf_to_sgs(u64 buf, size_t buf_len,
 			kiov[i].iov_len = PAGE_SIZE;
 			t_buf += PAGE_SIZE;
 		}
-		if (data_type == KERNEL_DATA_TYPE ||
-		    data_type == VKERNEL_DATA_TYPE) {
-			ensure_data_in_page((char *)buf, buf_len, data_type);
-		}
+		// 内核内存不再需要调用ensure_data_in_page以节约cpu资源，但是需要调用方保证内存都在
+		// if (data_type == KERNEL_DATA_TYPE ||
+		//     data_type == VKERNEL_DATA_TYPE) {
+		// 	ensure_data_in_page((char *)buf, buf_len, data_type);
+		// }
 
 		if ((buf_len <= KMALLOC_MAX_CACHE_SIZE &&
 		     data_type == KERNEL_SAVE_DATA_TYPE) ||
@@ -481,12 +502,26 @@ static int size_should_sync(u64 size, Express_Status_Info *info)
 	u64 host_mem_avg_speed = info->host_mem_avg_speed;
 
 	if (info == NULL) {
-		return 0;
+		// info为空，按照固定阈值来判断
+		if (size > KMALLOC_MAX_CACHE_SIZE) {
+			return 1;
+		} else {
+			return 0;
+		}
 	}
 
 	if (host_mem_avg_speed == 0) {
 		//特殊情况下，也就是调用延迟比较大的情况下，host_mem_speed可能计算为0，这种情况下需要使其为1，这样不至于异常
 		host_mem_avg_speed = 1;
+	}
+
+	if (host_mem_avg_speed < mem_avg_speed / 2) {
+		//host端计算的复制速度失真太严重的话，就按照固定阈值来判断
+		if (size > KMALLOC_MAX_CACHE_SIZE) {
+			return 1;
+		} else {
+			return 0;
+		}
 	}
 
 	express_printf(
@@ -529,12 +564,12 @@ static int size_should_sync(u64 size, Express_Status_Info *info)
 static int save_para_data(void *buf, size_t len, int type, Para_Data *p_data,
 			  Express_Status_Info *info)
 {
-	struct timespec start_time, end_time;
+	struct timespec64 start_time, end_time;
 	unsigned char *temp;
 	u64 spend_time;
 
 	if (len >= 512 * 1024 && info != NULL) {
-		getnstimeofday(&start_time);
+		ktime_get_boottime_ts64(&start_time);
 	}
 
 	temp = kernel_mem_alloc(len, &(p_data->mem_type), 0);
@@ -554,7 +589,7 @@ static int save_para_data(void *buf, size_t len, int type, Para_Data *p_data,
 
 	//每次计算512K大小以上的数据时，都要更新下复制速度
 	if (len >= 512 * 1024 && info != NULL) {
-		getnstimeofday(&end_time);
+		ktime_get_boottime_ts64(&end_time);
 
 		//计算花费的时间——微妙级别
 		spend_time = (end_time.tv_sec - start_time.tv_sec) * 1000000 +
@@ -605,6 +640,7 @@ static int64_t resolve_para_data(Teleport_Express_Flag_Buf *flag_buf, char *buf,
 	u64 t_buf_len[MAX_PARA_NUM];
 	u64 t_buf_ptr[MAX_PARA_NUM];
 	u64 all_len = 0;
+	int success = 0;
 
 	int i = 0;
 
@@ -645,7 +681,7 @@ static int64_t resolve_para_data(Teleport_Express_Flag_Buf *flag_buf, char *buf,
 			t_buf_ptr[i] = *((u64 *)buf);
 			buf += sizeof(u64);
 		}
-		express_printf(DEBUG_HEAD "buf %llx %lld\n", t_buf_ptr[i],
+		express_printf(DEBUG_HEAD "buf-%d %llx %lld\n", i, t_buf_ptr[i],
 			       t_buf_len[i]);
 
 		if (t_buf_len[i] == 0 || t_buf_ptr[i] == 0) {
@@ -661,8 +697,14 @@ static int64_t resolve_para_data(Teleport_Express_Flag_Buf *flag_buf, char *buf,
 			return -ENOMEM;
 		}
 		if (ptr_mem_type == USER_DATA_TYPE) {
-			int success = access_ok(VERIFY_WRITE, t_buf_ptr[i],
-						t_buf_len[i]);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+			success = access_ok(VERIVY_WRITE,
+					    (const void __user *)t_buf_ptr[i],
+					    t_buf_len[i]);
+#else
+			success = access_ok((const void __user *)t_buf_ptr[i],
+					    t_buf_len[i]);
+#endif
 			if (!success) {
 				express_printf(DEBUG_HEAD
 					       "buf access error %d\n",
@@ -674,8 +716,7 @@ static int64_t resolve_para_data(Teleport_Express_Flag_Buf *flag_buf, char *buf,
 	}
 
 	//当客户要求同步的时候，不能使用异步的，所有数据都不能放到内核里
-	if ((flag_buf->status_info != NULL &&
-	     size_should_sync(all_len, flag_buf->status_info)) ||
+	if (size_should_sync(all_len, flag_buf->status_info) ||
 	    FUN_NEED_SYNC(invoke_id_t) || FUN_HAS_HOST_SYNC(invoke_id_t) ||
 	    mem_in_use >= MAX_MEM_BUF_SIZE) {
 		flag_buf->need_sync = 1;
@@ -749,13 +790,13 @@ void refresh_mem_speed(Teleport_Express_Flag_Buf *flag_buf)
  */
 void refresh_situation(Teleport_Express_Flag_Buf *flag_buf)
 {
-	struct timespec now_time;
+	struct timespec64 now_time;
 	int64_t now_rtt;
 	int64_t all_data_len = 0;
 	int i = 0;
 	int64_t real_latency;
 
-	getnstimeofday(&now_time);
+	ktime_get_boottime_ts64(&now_time);
 
 	//这里获得的是微妙
 	now_rtt = (now_time.tv_sec - flag_buf->send_time.tv_sec) * 1000000 +
@@ -809,13 +850,13 @@ Teleport_Express_Flag_Buf *alloc_flag_buf(Express_Status_Info *info)
 		return NULL;
 	}
 
-	// pr_debug("ret_buf %llu\n",(u64)ret_buf);
 	memset(flag_buf, 0, sizeof(Teleport_Express_Flag_Buf));
 	//单独将id数据和flag放在一起
-	//这里单独用一个ret_buf来保存id和flag是因为，ack函数是在中断处理函数中，没有进程上下文，
+	//这里单独用一个flag_buf来保存id和flag是因为，ack函数是在中断处理函数中，没有进程上下文，
 	//根据地址无法确定用户空间所处的页面，因此只能放到内核空间中，这样能够直接获得flag，从而进行设置
 
 	flag_buf->touch = 0;
+	flag_buf->is_interrupt = 0;
 
 	// flag_buf->dev_info = device_info;
 	flag_buf->status_info = info;
@@ -904,6 +945,8 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 
 	int err = 0;
 
+	bool is_terminate = false;
+
 	flag_buf->flag = 0;
 
 	if (vq == teleport_express_singleton.in_express_virtqueue) {
@@ -962,7 +1005,7 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 	//将第一个参数设置为in的模式，用来表示一个调用的开始，结合着para_num来分隔不同调用
 	//同时给data设置为1也是为了区分调用的返回和普通返回
 	//由于使用了indirect模式，所以这些添加的buf之后都需要push回来，用来free
-	//那个传入的ret_buf和下面out时设置的1是ack处理函数那边get_buf函数调用的返回值
+	//那个传入的flag_buf和下面out时设置的1是ack处理函数那边get_buf函数调用的返回值
 
 	kfree(desc_prepare[0]);
 	err = virtqueue_add_inbuf(vq, flag_buf->para_data[0].sgs,
@@ -990,13 +1033,17 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 	spin_unlock(&teleport_express_singleton.queue_lock[queue_index]);
 	// up(&teleport_express_singleton.queue_lock);
 
-	// getnstimeofday(&(flag_buf->send_time));
+	// ktime_get_boottime_ts64(&(flag_buf->send_time));
 	//由于上面的up操作可能会导致线程调度，在极端情况下up醒来后，发送到qemu端的数据已经处理完成返回删除，因此下面的各种判断操作会导致内核崩溃
 	//因此无论异步同步，在最下面都要进行一次删除数据的判断，都要更新一次原子值，只有当是最后一个接触的时候才会更新
 
 	if ((flag_buf->need_sync && !FUN_HAS_HOST_SYNC(flag_buf->id)) ||
 	    GET_FUN_ID(flag_buf->id) == EXPRESS_IRQ_FUN_ID) {
-		getnstimeofday(&(flag_buf->send_time));
+		ktime_get_boottime_ts64(&(flag_buf->send_time));
+	}
+
+	if (GET_FUN_ID(flag_buf->id) == EXPRESS_TERMINATE_FUN_ID) {
+		is_terminate = true;
 	}
 
 	if (unlikely(err != 0)) {
@@ -1013,7 +1060,9 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 			       "error fun has return before get time");
 	}
 
-	if (flag_buf->need_sync && !FUN_HAS_HOST_SYNC(flag_buf->id)) {
+	// EXPRESS_TERMINATE_FUN_ID也设定为同步调用
+	if ((flag_buf->need_sync && !FUN_HAS_HOST_SYNC(flag_buf->id)) ||
+	    is_terminate) {
 		sync_t = 1;
 		if (atomic_cmpxchg((atomic_t *)&vq_is_notifying, 0, 1) == 0) {
 			virtqueue_notify(vq);
@@ -1022,7 +1071,8 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 		express_printf(DEBUG_HEAD "sync wait return thread_id %llu",
 			       flag_buf->thread_id);
 		// int cnt = 0;
-		while (flag_buf->flag != 1) {
+		while ((!is_terminate && flag_buf->flag == 0) ||
+		       (is_terminate && flag_buf->flag != 2)) {
 			// ini=current_kernel_time();
 			// cnt += 1;
 			// if (cnt % 1000 == 0) {
@@ -1042,15 +1092,17 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 				wait_us = 1000;
 			}
 
+			// 假如fun_id是EXPRESS_TERMINATE_FUN_ID的话，则必须要中断返回之后，这里才能退出
 			if (wait_event_interruptible_timeout(
 				    teleport_express_singleton.ack_queue,
-				    flag_buf->flag == 1, wait_us) < 0) {
+				    (!is_terminate && flag_buf->flag != 0) ||
+					    (is_terminate &&
+					     flag_buf->flag == 2),
+				    wait_us) < 0) {
 				//这里用原子操作是为了保证当前这个函数和中断处理的ack函数中，只有其中一个能够释放这些数据
 
-				//这里设置为2是为了让host端那些正在阻塞于外部输入的调用能够被中断，例如bridge设备监听外部连接时，
-				//虚拟机内部程序被强制中断关闭时，外部必须要知道此时不能继续阻塞了
-				//更新：bridge使用全异步机制，这个地方没用上
-				flag_buf->flag = 2;
+				// 设置interrupt保证之后不会访问到status_info
+				flag_buf->is_interrupt = 1;
 
 				if (atomic_cmpxchg(
 					    (atomic_t *)&(flag_buf->touch), 0,
@@ -1084,10 +1136,11 @@ static int64_t send_to_host(Teleport_Express_Flag_Buf *flag_buf,
 		}
 	}
 
-	//每个调用返回前都试着回收下，看有没有数据，争取最快的速度收到数据
-	if (queue_index == 0) {
-		teleport_express_out_ack_work_fun(NULL);
-	}
+	// 因为有定时器，所以以下功能不再需要
+	// 每个调用返回前都试着回收下，看有没有数据，争取最快的速度收到数据
+	// if (queue_index == 0) {
+	// 	teleport_express_out_ack_work_fun(NULL);
+	// }
 
 	express_printf(DEBUG_HEAD "invoke end sync %d", sync_t);
 
@@ -1111,29 +1164,39 @@ static int out_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 {
 	Express_Status_Info *info = NULL;
 
-	// if(!FUN_NEED_SYNC(flag_buf->id)){
-	if (flag_buf->need_sync && !FUN_HAS_HOST_SYNC(flag_buf->id)) {
-		refresh_situation(flag_buf);
-	}
-	// }
+	if (!flag_buf->is_interrupt) {
+		// if(!FUN_NEED_SYNC(flag_buf->id)){
+		if (flag_buf->need_sync && !FUN_HAS_HOST_SYNC(flag_buf->id) &&
+		    GET_FUN_ID(flag_buf->id) != EXPRESS_TERMINATE_FUN_ID) {
+			refresh_situation(flag_buf);
+		}
+		// }
 
-	express_printf("out_ack_handle info %llx", (u64)flag_buf->status_info);
-	refresh_mem_speed(flag_buf);
+		express_printf("out_ack_handle info %llx fun_id %llu",
+			       (u64)flag_buf->status_info,
+			       (u64)GET_FUN_ID(flag_buf->id));
 
-	// express_printf(DEBUG_HEAD
-	// 	       "ack release %llu %llx",
-	// 	       flag_buf->thread_id,
-	// 	       (u64)flag_buf);
-	// release_cnt++;
+		// express_printf(DEBUG_HEAD
+		// 	       "ack release %llu %llx",
+		// 	       flag_buf->thread_id,
+		// 	       (u64)flag_buf);
+		// release_cnt++;
 
-	info = flag_buf->status_info;
-	express_printf("ready ack_hancle");
+		info = flag_buf->status_info;
+		express_printf("ready ack_hancle");
 
-	if (info != NULL && info->dev != NULL &&
-	    info->dev->ack_handle != NULL) {
-		express_printf("%s ack_handle callback", info->dev->name);
+		if (!flag_buf->is_interrupt && info != NULL &&
+		    GET_FUN_ID(flag_buf->id) != EXPRESS_TERMINATE_FUN_ID &&
+			vmalloc_to_page(info) != NULL) {
+			express_printf("%s ack_handle callback",
+				       info->dev->name);
+			
+			refresh_mem_speed(flag_buf); 
 
-		info->dev->ack_handle(info, flag_buf->private);
+			if(info->dev != NULL && info->dev->ack_handle != NULL) {
+				info->dev->ack_handle(info, flag_buf->private);
+			}
+		}
 	}
 
 	release_flag_buf(flag_buf, true);
@@ -1182,7 +1245,7 @@ static void teleport_express_out_ack_work_fun(struct work_struct *work)
 		if (flag_buf != (void *)1) {
 			// int i = 0;
 			express_printf(DEBUG_HEAD
-				       "ret_buf flag %llu null %d %d %d\n",
+				       "flag_buf flag %llu null %d %d %d\n",
 				       flag_buf->flag, (work == NULL),
 				       recycle_cnt, release_cnt);
 			// if(flag_buf->flag == 1)
@@ -1197,6 +1260,9 @@ static void teleport_express_out_ack_work_fun(struct work_struct *work)
 				release_cnt++;
 				out_ack_handle(flag_buf);
 			}
+
+			// 这里等于2，是为了让那些terminate_id的调用能够等到这个函数用完status_info，保证它们的write函数返回时，status_info是可以释放的状态
+			flag_buf->flag = 2;
 		}
 		spin_lock(&teleport_express_singleton.queue_lock[0]);
 	}
@@ -1216,6 +1282,7 @@ static void teleport_express_out_ack_work_fun(struct work_struct *work)
 
 static void teleport_express_in_ack(struct virtqueue *vq)
 {
+	// pm_wakeup_event(teleport_express_device, 0);
 	express_printf(DEBUG_HEAD "recv in ack ok\n");
 	// return;
 	schedule_work(&(teleport_express_singleton.queue_work[1]));
@@ -1224,7 +1291,7 @@ static void teleport_express_in_ack(struct virtqueue *vq)
 static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 {
 	Express_Status_Info *info = NULL;
-	struct timespec now_time;
+	struct timespec64 now_time;
 	uint64_t spend_time;
 
 	int err = 0;
@@ -1244,8 +1311,8 @@ static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 				      (int)flag_buf->ret_data,
 				      flag_buf->private);
 
-		// struct timespec now_time;
-		getnstimeofday(&now_time);
+		// struct timespec64 now_time;
+		ktime_get_boottime_ts64(&now_time);
 		// uint64_t spend_time;
 		spend_time =
 			(now_time.tv_sec - flag_buf->send_time.tv_sec) *
@@ -1309,6 +1376,17 @@ static void teleport_express_in_ack_work_fun(struct work_struct *work)
 	spin_unlock(&teleport_express_singleton.queue_lock[1]);
 
 	return;
+}
+
+static void teleport_express_timer(struct timer_list *timer)
+{
+	teleport_express_in_ack(NULL);
+	teleport_express_out_ack(NULL);
+
+	express_printf(DEBUG_HEAD " timer check HZ %d", HZ);
+
+	timer->expires = jiffies + msecs_to_jiffies(1);
+	add_timer(timer);
 }
 
 /**
@@ -1403,7 +1481,7 @@ static void slab_mem_alloc(void)
  */
 static void mem_cpy_speed_calc(void)
 {
-	struct timespec start_time, end_time, temp_time;
+	struct timespec64 start_time, end_time, temp_time;
 	char *temp_src;
 	char *temp_dst;
 	u64 spend_time;
@@ -1413,14 +1491,14 @@ static void mem_cpy_speed_calc(void)
 
 	memset(temp_src, 0, 10 * 1000 * 1000);
 
-	getnstimeofday(&start_time);
+	ktime_get_boottime_ts64(&start_time);
 
 	temp_dst = vmalloc(10 * 1000 * 1000);
-	getnstimeofday(&temp_time);
+	ktime_get_boottime_ts64(&temp_time);
 
 	memcpy(temp_dst, temp_src, 10 * 1000 * 1000);
 
-	getnstimeofday(&end_time);
+	ktime_get_boottime_ts64(&end_time);
 
 	//计算花费的时间——微妙级别
 	spend_time = (end_time.tv_sec - start_time.tv_sec) * 1000000 +
@@ -1453,11 +1531,8 @@ static void express_free_argv(struct subprocess_info *info)
 
 static int call_user_bin(const char *bin_name, bool wait, int argv_num, ...)
 {
-	int data_len = 0;
-
 	va_list args;
 	char **argv;
-	int ret;
 	int i = 0;
 	char *arg;
 
@@ -1539,7 +1614,8 @@ static int teleport_express_request_module(void *data)
 
 	num_ptr[0] = 0;
 	// device_id is 0
-	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CTRL_DEVICE_ID, SYNC_FUN_ID(1));
+	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CTRL_DEVICE_ID,
+				 SYNC_FUN_ID(EXPRESS_GET_DEVICE_NUM_FUN_ID));
 	t_buf[1] = 1;
 	t_buf[2] = 8;
 	t_buf[3] = (u64)num_ptr;
@@ -1564,10 +1640,11 @@ static int teleport_express_request_module(void *data)
 		 express_module_name_len);
 
 	express_device_names =
-		kmalloc(express_module_name_len + 10, GFP_KERNEL);
+		kzalloc(express_module_name_len + 10, GFP_KERNEL);
 
 	// device_id is 0
-	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CTRL_DEVICE_ID, SYNC_FUN_ID(2));
+	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CTRL_DEVICE_ID,
+				 SYNC_FUN_ID(EXPRESS_GET_DEVICE_NAMES_FUN_ID));
 	t_buf[1] = 1;
 	t_buf[2] = express_module_name_len;
 	t_buf[3] = (u64)express_device_names;
@@ -1666,6 +1743,8 @@ static int teleport_express_probe(struct virtio_device *vdev)
 	Teleport_Express *de = &teleport_express_singleton;
 	int err;
 	int i;
+	// int irq;
+	// struct virtio_pci_device *vp_dev;
 
 	vdev->priv = &teleport_express_singleton;
 	de->vdev = vdev;
@@ -1674,7 +1753,8 @@ static int teleport_express_probe(struct virtio_device *vdev)
 	//初始化virtio_queue
 	err = init_vqs(de);
 	if (err) {
-		//express_printf(DEBUG_HEAD"my gpu init vqs error\n");
+		printk(DEBUG_HEAD "teleport_express_probe init vqs error\n");
+		return -EFAULT;
 	}
 
 	//初始化自旋锁和工作队列,等待队列
@@ -1687,6 +1767,12 @@ static int teleport_express_probe(struct virtio_device *vdev)
 		  teleport_express_out_ack_work_fun);
 	INIT_WORK(&(teleport_express_singleton.queue_work[1]),
 		  teleport_express_in_ack_work_fun);
+
+	timer_setup(&(teleport_express_singleton.ack_timer),
+		    teleport_express_timer, 0);
+
+	teleport_express_singleton.ack_timer.expires =
+		jiffies + msecs_to_jiffies(1);
 
 	mem_cpy_speed_calc();
 	slab_mem_alloc();
@@ -1705,14 +1791,34 @@ static int teleport_express_probe(struct virtio_device *vdev)
 
 	virtio_device_ready(vdev);
 
-	express_printf(DEBUG_HEAD "my gpu init null ptr\n");
+	// 原本是想实现freeze状态下的唤醒，但是后来发现，实在是醒不过来，属于是power按键都无效，所以暂时放弃
+	// device_init_wakeup(&(vdev->dev), true);
+	// vp_dev = to_vp_device(vdev);
+	// if(vp_dev->per_vq_vectors)
+	// {
+	// 	irq = pci_irq_vector(vp_dev->pci_dev, vp_dev->msix_used_vectors + 1);
+	// }
+	// else if(vp_dev->msix_used_vectors > 0){
+	// 	irq = pci_irq_vector(vp_dev->pci_dev, vp_dev->msix_used_vectors - 1);
+	// }else{
+	// 	irq = vp_dev->pci_dev->irq;
+	// }
+	// printk(DEBUG_HEAD " set wake teleport_express_in irq %d %d %d", irq, vp_dev->msix_used_vectors, (int)vp_dev->per_vq_vectors);
+	// if(irq > 0)
+	// {
+	// 	dev_pm_set_wake_irq(&(vdev->dev), irq);
+	// }
+
+	express_printf(DEBUG_HEAD "express gpu init null ptr\n");
 
 	virtqueue_notify(teleport_express_singleton.out_express_virtqueue);
 
 	kthread_run(teleport_express_request_module, NULL,
 		    "request_express_module");
 
-	express_printf(DEBUG_HEAD "my gpu ready ok\n");
+	add_timer(&(teleport_express_singleton.ack_timer));
+
+	express_printf(DEBUG_HEAD "express gpu ready ok\n");
 
 	return 0;
 }
@@ -1738,7 +1844,12 @@ int get_teleport_input_device_prop(Express_Status_Info *info, char *prop_buf,
 	Teleport_Express_Flag_Buf *flag_buf;
 
 	if (data_type == USER_DATA_TYPE) {
-		success = access_ok(VERIFY_WRITE, prop_buf, len);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+		success = access_ok(VERIFY_WRITE, (const void __user *)prop_buf,
+				    len);
+#else
+		success = access_ok((const void __user *)prop_buf, len);
+#endif
 		if (!success) {
 			pr_err(DEBUG_HEAD
 			       "access address error %d or len %d error\n",
@@ -1775,63 +1886,10 @@ int get_teleport_input_device_prop(Express_Status_Info *info, char *prop_buf,
 }
 EXPORT_SYMBOL(get_teleport_input_device_prop);
 
-int register_teleport_DMA_buffer(Express_Status_Info *info, char *buf,
-				 size_t len, int data_type)
+int get_data_pages(char *buf, size_t len, int data_type, struct page **pages,
+		   int page_num)
 {
-	int err;
-	int success;
-	Teleport_Express_Flag_Buf *flag_buf;
-
-	if (data_type == USER_DATA_TYPE) {
-		success = access_ok(VERIFY_WRITE, buf, len);
-		if (!success) {
-			pr_err(DEBUG_HEAD
-			       "access address error %d or len %d error\n",
-			       success, (int)len);
-			return -EFAULT;
-		}
-	}
-
-	ensure_data_in_page(buf, len, data_type);
-
-	flag_buf = alloc_flag_buf(info);
-
-	flag_buf->id = DEVICE_FUN_ID(info->dev->device_id,
-				     EXPRESS_REGISTER_BUFFER_FUN_ID);
-
-	flag_buf->para_num = 1;
-	flag_buf->need_sync = 0;
-
-	flag_buf->para_data[1].save_in_kernel = 0;
-	flag_buf->para_data[1].data = buf;
-	flag_buf->para_data[1].data_len = len;
-	flag_buf->para_data[1].mem_type = data_type;
-
-	err = fill_pages_sgs(flag_buf);
-
-	if (err < 0) {
-		release_flag_buf(flag_buf, false);
-		return err;
-	}
-
-	err = (int)send_to_host(
-		flag_buf, teleport_express_singleton.in_express_virtqueue);
-	//send_to_host返回错误会自动release flag_buf
-	pr_debug("registe buffer ok");
-	return err;
-}
-EXPORT_SYMBOL(register_teleport_DMA_buffer);
-
-int release_teleport_DMA_buffer(char *buf, size_t len, int data_type)
-{
-	int page_num = (((((u64)(buf) + len - 1) & PAGE_MASK) -
-			 ((u64)(buf)&PAGE_MASK)) >>
-			PAGE_SHIFT) +
-		       1;
-	int page_type;
 	int i;
-	struct page **pages = kernel_mem_alloc(page_num * sizeof(struct page *),
-					       &page_type, 1);
 	int err = 0;
 	int alloc_type;
 	u64 t_buf;
@@ -1879,6 +1937,42 @@ int release_teleport_DMA_buffer(char *buf, size_t len, int data_type)
 		}
 	}
 
+	return err;
+}
+EXPORT_SYMBOL(get_data_pages);
+
+int pin_mem_data_page(char *buf, size_t len, int data_type)
+{
+	int page_num = (((((u64)(buf) + len - 1) & PAGE_MASK) -
+			 ((u64)(buf)&PAGE_MASK)) >>
+			PAGE_SHIFT) +
+		       1;
+	int page_type;
+	int err;
+	struct page **pages = kernel_mem_alloc(page_num * sizeof(struct page *),
+					       &page_type, 1);
+
+	err = get_data_pages(buf, len, data_type, pages, page_num);
+
+	kernel_mem_free(pages, page_type, page_num * sizeof(struct page *));
+
+	return err;
+}
+EXPORT_SYMBOL(pin_mem_data_page);
+
+int put_mem_data_page(char *buf, size_t len, int data_type)
+{
+	int page_num = (((((u64)(buf) + len - 1) & PAGE_MASK) -
+			 ((u64)(buf)&PAGE_MASK)) >>
+			PAGE_SHIFT) +
+		       1;
+	int page_type;
+	int err, i;
+	struct page **pages = kernel_mem_alloc(page_num * sizeof(struct page *),
+					       &page_type, 1);
+
+	err = get_data_pages(buf, len, data_type, pages, page_num);
+
 	if (err == 0) {
 		for (i = 0; i < page_num; i++) {
 			put_page(pages[i]);
@@ -1887,7 +1981,72 @@ int release_teleport_DMA_buffer(char *buf, size_t len, int data_type)
 	}
 
 	kernel_mem_free(pages, page_type, page_num * sizeof(struct page *));
+
 	return err;
+}
+EXPORT_SYMBOL(put_mem_data_page);
+
+int register_teleport_DMA_buffer(Express_Status_Info *info, char *buf,
+				 size_t len, int data_type)
+{
+	int err;
+	int success;
+	Teleport_Express_Flag_Buf *flag_buf;
+
+	if (data_type == USER_DATA_TYPE) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+		success =
+			access_ok(VERIFY_WRITE, (const void __user *)buf, len);
+#else
+		success = access_ok((const void __user *)buf, len);
+#endif
+		if (!success) {
+			pr_err(DEBUG_HEAD
+			       "access address error %d or len %d error\n",
+			       success, (int)len);
+			return -EFAULT;
+		}
+	}
+
+	ensure_data_in_page(buf, len, data_type);
+
+	err = pin_mem_data_page(buf, len, data_type);
+
+	if (err < 0) {
+		return err;
+	}
+
+	flag_buf = alloc_flag_buf(info);
+
+	flag_buf->id = DEVICE_FUN_ID(info->dev->device_id,
+				     EXPRESS_REGISTER_BUFFER_FUN_ID);
+
+	flag_buf->para_num = 1;
+	flag_buf->need_sync = 0;
+
+	flag_buf->para_data[1].save_in_kernel = 0;
+	flag_buf->para_data[1].data = buf;
+	flag_buf->para_data[1].data_len = len;
+	flag_buf->para_data[1].mem_type = data_type;
+
+	err = fill_pages_sgs(flag_buf);
+
+	if (err < 0) {
+		release_flag_buf(flag_buf, false);
+		return err;
+	}
+
+	err = (int)send_to_host(
+		flag_buf, teleport_express_singleton.in_express_virtqueue);
+	//send_to_host返回错误会自动release flag_buf
+	pr_debug("registe buffer ok");
+	return err;
+}
+EXPORT_SYMBOL(register_teleport_DMA_buffer);
+
+int release_teleport_DMA_buffer(char *buf, size_t len, int data_type)
+{
+	return put_mem_data_page(buf, len, data_type);
 }
 EXPORT_SYMBOL(release_teleport_DMA_buffer);
 
@@ -2001,6 +2160,18 @@ void register_teleport_sync(void)
 }
 EXPORT_SYMBOL(register_teleport_sync);
 
+/**
+ * @brief 与host交换序列化数据，数据格式为
+ * 调用ID（u64）|数据参数数目（u64）|数据长度（u64）|数据指针（u64）|数据长度（u64）|数据指针（u64）|·····
+ * 后面的共有参数数目个指针
+ * 
+ * @param info 此时连接的status_info，用于保存此次传输的相关信息，假如host端的处理不依赖unique_id，且该传输并不是需要最大化吞吐量，则可以置空（即该info给这个传输加入了session的概念，使得之后的传输能够利用之前获得的信息）
+ * @param buf 用于传递的数据
+ * @param len 此序列化数据的长度
+ * @param data_type 这个序列化数据的类型，可以为USER_DATA_TYPE、KERNEL_DATA_TYPE、VKERNEL_DATA_TYPE等
+ * @param ptr_mem_type 序列化数据里的数据指针指向的内存类型，类型同data_type，但是需要注意的是，假如传入的是非USER_DATA_TYPE类型的数据（即内核数据），则需要保证内存已经被分配完成（需要排除惰性分配的影响）
+ * @return int64_t 发送的序列化数据的个数，即传入的buf内可以有多个序列化数据。出错则返回负数，表示错误号。
+ */
 int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 				     size_t len, int data_type,
 				     int ptr_mem_type)
@@ -2017,12 +2188,18 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 
 	int64_t resolve_num;
 
-	u64 invoke_id;
+	u64 invoke_id = 0;
+	int success = 0;
 
 	int err = 0;
 
 	if (data_type == USER_DATA_TYPE) {
-		int success = access_ok(VERIFY_WRITE, buf, len);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+		success =
+			access_ok(VERIFY_WRITE, (const void __user *)buf, len);
+#else
+		success = access_ok((const void __user *)buf, len);
+#endif
 		if (!success || len % 8 != 0) {
 			express_printf(
 				DEBUG_HEAD
@@ -2045,9 +2222,12 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 		resolve_num = resolve_para_data(flag_buf, buf, remain_len,
 						data_type, ptr_mem_type);
 
-		if (resolve_num < 0) {
+		// 用户态程序的不允许调用到Terminate_fun_id
+		if ((GET_FUN_ID(flag_buf->id) == EXPRESS_TERMINATE_FUN_ID &&
+		     data_type == USER_DATA_TYPE) ||
+		    resolve_num < 0) {
 			release_flag_buf(flag_buf, true);
-			return (int)resolve_num;
+			return (int)(resolve_num < 0 ? resolve_num : -EINVAL);
 		}
 
 		express_printf(DEBUG_HEAD "remain_len %llu,%lu,%llu,%lld\n",
@@ -2056,6 +2236,17 @@ int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 		buf += resolve_num;
 
 		//调用id
+		if (GET_DEVICE_ID(flag_buf->id) != GET_DEVICE_ID(invoke_id)) {
+			if (invoke_id != 0) {
+				release_flag_buf(flag_buf, true);
+				printk("error invoke device id %llu %llu fun_id %llu %llu",
+				       GET_DEVICE_ID(flag_buf->id),
+				       GET_DEVICE_ID(invoke_id),
+				       GET_FUN_ID(flag_buf->id),
+				       GET_FUN_ID(invoke_id));
+				return send_cnt;
+			}
+		}
 		invoke_id = flag_buf->id;
 		// u64 para_num = flag_buf->para_num;
 

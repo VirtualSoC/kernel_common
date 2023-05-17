@@ -1,4 +1,5 @@
 #include <linux/kernel.h>
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/of.h>
@@ -281,7 +282,12 @@ static void express_gyro_probe(struct device *parent)
 	}
 	// allocate private memory for iio_device,
 	// use iio_priv() to Extract the point to the struct
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	static_dev_info.gyro_dev = iio_device_alloc(sizeof(Express_Gyro_Data));
+#else
+	static_dev_info.gyro_dev =
+		iio_device_alloc(parent, sizeof(Express_Gyro_Data));
+#endif
 	if (!static_dev_info.gyro_dev) {
 		printk("express gyro iio_device_alloc failed!");
 		return;
