@@ -498,8 +498,8 @@ static int fill_pages_sgs(Teleport_Express_Flag_Buf *flag_buf)
 static int size_should_sync(u64 size, Express_Status_Info *info)
 {
 	u64 last_latency = last_latency_avg;
-	u64 mem_avg_speed = info->mem_avg_speed;
-	u64 host_mem_avg_speed = info->host_mem_avg_speed;
+	u64 mem_avg_speed;
+	u64 host_mem_avg_speed;
 
 	if (info == NULL) {
 		// info为空，按照固定阈值来判断
@@ -509,6 +509,9 @@ static int size_should_sync(u64 size, Express_Status_Info *info)
 			return 0;
 		}
 	}
+
+	mem_avg_speed = info->mem_avg_speed;
+	info->host_mem_avg_speed;
 
 	if (host_mem_avg_speed == 0) {
 		//特殊情况下，也就是调用延迟比较大的情况下，host_mem_speed可能计算为0，这种情况下需要使其为1，这样不至于异常
@@ -1186,14 +1189,14 @@ static int out_ack_handle(Teleport_Express_Flag_Buf *flag_buf)
 		express_printf("ready ack_hancle");
 
 		if (!flag_buf->is_interrupt && info != NULL &&
-		    GET_FUN_ID(flag_buf->id) != EXPRESS_TERMINATE_FUN_ID &&
-			vmalloc_to_page(info) != NULL) {
+		    GET_FUN_ID(flag_buf->id) != EXPRESS_TERMINATE_FUN_ID) {
 			express_printf("%s ack_handle callback",
 				       info->dev->name);
-			
-			refresh_mem_speed(flag_buf); 
 
-			if(info->dev != NULL && info->dev->ack_handle != NULL) {
+			refresh_mem_speed(flag_buf);
+
+			if (info->dev != NULL &&
+			    info->dev->ack_handle != NULL) {
 				info->dev->ack_handle(info, flag_buf->private);
 			}
 		}
