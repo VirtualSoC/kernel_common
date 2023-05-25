@@ -1,3 +1,4 @@
+#include <linux/version.h>
 #include <linux/cdev.h>
 #include <linux/kernel.h>
 #include <linux/device.h>
@@ -10,6 +11,9 @@
 #include <linux/ioctl.h>
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
+
+#include <linux/timer.h>
+#include <linux/jiffies.h>
 
 #define DEBUG_HEAD "express_cdev "
 // #define STD_DEBUG_LOG
@@ -427,7 +431,11 @@ static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 	// }
 
 	if (_IOC_DIR(cmd) & _IOC_WRITE) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+		if (!access_ok(VERIFY_WRITE, (void __user *)arg, _IOC_SIZE(cmd))) {
+#else
 		if (!access_ok((void __user *)arg, _IOC_SIZE(cmd))) {
+#endif
 			printk(DEBUG_HEAD "error! access write failed!");
 			return -EFAULT;
 		}
@@ -700,6 +708,19 @@ static ssize_t express_display_write(struct file *filp, const char __user *buf,
 	// return 1;
 }
 
+struct timer_list_data {
+	struct timer_list timer;
+	void *free_ptr;
+};
+
+static void auto_free_timer(struct timer_list *timer)
+{
+	struct timer_list_data *timer_data = (struct timer_list_data *)timer;
+	printk(DEBUG_HEAD "auto_free_timer free %llx", timer_data->free_ptr);
+	vfree(timer_data->free_ptr);
+	kfree(timer_data);
+}
+
 /**
  * @brief 字符设备关闭时会调用的函数，字符设备关闭时，会往pipeline内写入一个fun_id为0的调用，假如Qemu端有设置remove_context函数指针的话，这个调用会触发相应的处理线程的退出和资源的清理
  * 这个调用实际调用时，会往pipeline中写入一个FUN_ID为0的调用，表示调用的终结。qemu收到后，发现这是个终结调用，假如相应的设备有设置remove_context函数的话，就会调用这个remove_context函数，
@@ -712,6 +733,7 @@ static ssize_t express_display_write(struct file *filp, const char __user *buf,
 static int express_cdev_release(struct inode *inode, struct file *filp)
 {
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
+	struct timer_list_data *free_timer;
 
 	u64 t_buf[4];
 	int err = 0;
@@ -744,6 +766,15 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 	       info->gbuffer_id, (u64)info, (int)info->has_sent,
 	       info->device_id, (int)current->pid, (int)current->tgid);
 
+
+	// 干脆等10s后释放，避免有调用还在host那边的情况
+	// 一般情况下，以系统能够跑起来的速度，10s也应该够了
+	// 除非传到host端的异步调用极其费时间，导致延迟超过了10s
+	free_timer = kmalloc(sizeof(struct timer_list_data), GFP_KERNEL);
+	timer_setup(&(free_timer->timer), auto_free_timer, 0);
+	free_timer->timer.expires = jiffies + msecs_to_jiffies(10000);
+	free_timer->free_ptr = info;
+
 	if (info->has_sent) {
 		t_buf[0] = DEVICE_FUN_ID(info->device_id,
 					 EXPRESS_TERMINATE_FUN_ID);
@@ -754,12 +785,20 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 						   (char *)t_buf, 16,
 						   VKERNEL_DATA_TYPE,
 						   KERNEL_DATA_TYPE);
+		
+		// 使用timer来解决被中断情况下的，info释放问题
 		if (err < 0) {
-			printk(DEBUG_HEAD "terminate with error %d", err);
+			printk(DEBUG_HEAD "terminate with error %d (try free with timer)", err);
+			
+			// 被中断的情况下，要等20s
+			free_timer->timer.expires = jiffies + msecs_to_jiffies(20000);
+			add_timer(&(free_timer->timer));
+			return 0;
 		}
 	}
 
-	vfree(info);
+	add_timer(&(free_timer->timer));
+	// vfree(info);
 
 	// info->should_free = 1;
 
