@@ -54,6 +54,9 @@
 #include <linux/ktime.h>
 #include <linux/timekeeping.h>
 
+#include <linux/timer.h>
+#include <linux/jiffies.h>
+
 // #include <linux/pm_wakeup.h>
 // #include <linux/pm_wakeirq.h>
 
@@ -511,7 +514,7 @@ static int size_should_sync(u64 size, Express_Status_Info *info)
 	}
 
 	mem_avg_speed = info->mem_avg_speed;
-	info->host_mem_avg_speed;
+	host_mem_avg_speed = info->host_mem_avg_speed;
 
 	if (host_mem_avg_speed == 0) {
 		//特殊情况下，也就是调用延迟比较大的情况下，host_mem_speed可能计算为0，这种情况下需要使其为1，这样不至于异常
@@ -2115,6 +2118,38 @@ int release_all_teleport_irq(Express_Status_Info *info, void *private_data)
 	return err;
 }
 EXPORT_SYMBOL(release_all_teleport_irq);
+
+struct timer_list_data {
+	struct timer_list timer;
+	void *free_ptr;
+	int ptr_type;
+};
+
+static void auto_free_timer(struct timer_list *timer)
+{
+	struct timer_list_data *timer_data = (struct timer_list_data *)timer;
+	// printk(DEBUG_HEAD "auto_free_timer free %llx", timer_data->free_ptr);
+	if (timer_data->ptr_type == KERNEL_DATA_TYPE) {
+		kfree(timer_data->free_ptr);
+	} else {
+		vfree(timer_data->free_ptr);
+	}
+	kfree(timer_data);
+}
+
+void delay_free(void *ptr, int delay_time, int data_type)
+{
+	struct timer_list_data *free_timer;
+	free_timer = kmalloc(sizeof(struct timer_list_data), GFP_KERNEL);
+
+	timer_setup(&(free_timer->timer), auto_free_timer, 0);
+	free_timer->timer.expires = jiffies + msecs_to_jiffies(delay_time);
+	free_timer->free_ptr = ptr;
+	free_timer->ptr_type = data_type;
+
+	add_timer(&(free_timer->timer));
+}
+EXPORT_SYMBOL(delay_free);
 
 void send_fun_id_with_explicit_notify(Express_Status_Info *info,
 				      void *private_data, u64 id)

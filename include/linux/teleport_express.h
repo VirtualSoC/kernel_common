@@ -95,6 +95,8 @@
 
 #define EXPRESS_BRIDGE_DEVICE_ID ((u64)40)
 
+#define EXPRESS_SYNC_DEVICE_ID ((u64)50)
+
 
 #define EXPRESS_TERMINATE_FUN_ID (0)
 #define EXPRESS_GET_DEVICE_NUM_FUN_ID (1)
@@ -176,6 +178,8 @@ int release_all_teleport_irq(Express_Status_Info *info, void *private_data);
 void send_fun_id_with_explicit_notify(Express_Status_Info *info, void *private_data, u64 id);
 
 void register_teleport_sync(void);
+
+void delay_free(void *ptr, int delay_time, int data_type);
 
 int put_mem_data_page(char *buf, size_t len, int data_type);
 
