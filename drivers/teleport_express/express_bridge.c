@@ -308,15 +308,16 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 	int err;
 	u64 t_buf[4];
 
-	pr_debug("+express_bridge_read status %d %llx", file_info->status_id,
-		 (u64)file_info);
+	pr_debug(DEBUG_HEAD "express_bridge_read status %d %llx",
+		 file_info->status_id, (u64)file_info);
 
 	if (file_info->status_id == NONE_STATUS) {
-		pr_err("express_bridge_read exit EPERM %llx", (u64)file_info);
+		pr_err(DEBUG_HEAD "express_bridge_read exit EPERM %llx",
+		       (u64)file_info);
 		return -EPERM;
 	} else if (file_info->status_id == CONNECTED_STATUS) {
 		if (read_data == NULL) {
-			pr_err("express_bridge_read exit EIO %llx",
+			pr_err(DEBUG_HEAD "express_bridge_read exit EIO %llx",
 			       (u64)file_info);
 			return -EIO;
 		}
@@ -326,7 +327,8 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 		if (!HAS_COMMING_DATA(read_data)) {
 			if (file_info->f_flags & O_NONBLOCK) {
-				pr_err("express_bridge_read exit EAGAIN %llx",
+				pr_err(DEBUG_HEAD
+				       "express_bridge_read exit EAGAIN %llx",
 				       (u64)file_info);
 
 				return -EAGAIN;
@@ -338,7 +340,8 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 							CONNECTED_STATUS);
 			}
 			if (file_info->status_id != CONNECTED_STATUS) {
-				pr_err("+express_bridge_read ok status %d %llx 0",
+				pr_err(DEBUG_HEAD
+				       "express_bridge_read ok status %d %llx 0",
 				       file_info->status_id, (u64)file_info);
 
 				return 0;
@@ -367,7 +370,8 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 			buf, read_data->data + read_data->guest_read_loc,
 			has_copy_len);
 		if (now_copy_ret != 0) {
-			pr_err("express_bridge_read exit EFAULT %llx",
+			pr_err(DEBUG_HEAD
+			       "express_bridge_read exit EFAULT %llx",
 			       (u64)file_info);
 
 			return -EFAULT;
@@ -379,7 +383,8 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 					     read_data->data,
 					     can_copy_len - has_copy_len);
 			if (now_copy_ret != 0) {
-				pr_err("express_bridge_read exit EFAULT %llx",
+				pr_err(DEBUG_HEAD
+				       "express_bridge_read exit EFAULT %llx",
 				       (u64)file_info);
 
 				return -EFAULT;
@@ -396,7 +401,7 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 		//        read_data->host_write_loc,
 		//        (unsigned long long)read_data->data,
 		//        (unsigned long long)read_data);
-		pr_debug("+express_bridge_read ok status %d %llx",
+		pr_debug(DEBUG_HEAD "express_bridge_read ok status %d %llx",
 			 file_info->status_id, (u64)file_info);
 
 		return can_copy_len;
@@ -407,7 +412,8 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 		if (file_info->accept_data.accept_status == NONE_ACCEPT) {
 			if (file_info->f_flags & O_NONBLOCK) {
-				pr_err("express_bridge_read exit EAGAIN %llx",
+				pr_err(DEBUG_HEAD
+				       "express_bridge_read exit EAGAIN %llx",
 				       (u64)file_info);
 
 				return -EAGAIN;
@@ -420,7 +426,8 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 			if (file_info->accept_data.accept_status ==
 			    INTERRUPT_ACCEPT) {
-				pr_err("+express_bridge_read interrupt accept %d %llx",
+				pr_err(DEBUG_HEAD
+				       "express_bridge_read interrupt accept %d %llx",
 				       file_info->status_id, (u64)file_info);
 
 				return EINTR;
@@ -437,7 +444,8 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 			buf, (const void *)&file_info->accept_data.accept_fd,
 			4);
 		if (now_copy_ret != 0) {
-			pr_err("express_bridge_read exit EFAULT %llx",
+			pr_err(DEBUG_HEAD
+			       "express_bridge_read exit EFAULT %llx",
 			       (u64)file_info);
 
 			return -EFAULT;
@@ -450,7 +458,7 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 		return 4;
 	} else if (file_info->status_id == CLOSED_STATUS) {
-		pr_err("bridge read get closed status");
+		pr_err(DEBUG_HEAD "bridge read get closed status");
 		return -EPIPE;
 	}
 
@@ -474,14 +482,14 @@ static ssize_t express_bridge_write(struct file *filp, const char __user *buf,
 	int err;
 	u64 t_buf[4];
 
-	pr_debug("+write with status %d", file_info->status_id);
+	pr_debug(DEBUG_HEAD "write with status %d", file_info->status_id);
 
 	if (file_info->status_id == CLOSED_STATUS) {
 		return -EPIPE;
 	}
 
 	if (file_info->status_id != CONNECTED_STATUS) {
-		pr_err("express_bridge_write exit with -EPERM %d",
+		pr_err(DEBUG_HEAD "express_bridge_write exit with -EPERM %d",
 		       file_info->status_id);
 		return -EPERM;
 	}
@@ -495,7 +503,7 @@ static ssize_t express_bridge_write(struct file *filp, const char __user *buf,
 		(Express_Status_Info *)&file_info->status_info, (char *)t_buf,
 		4 * 8, VKERNEL_DATA_TYPE, USER_DATA_TYPE);
 
-	pr_debug("+write ok with status %d", file_info->status_id);
+	pr_debug(DEBUG_HEAD "write ok with status %d", file_info->status_id);
 
 	if (err < 0) {
 		return err;
@@ -512,8 +520,8 @@ static unsigned int express_bridge_poll(struct file *file, poll_table *wait)
 	Dev_File_Info *file_info = (Dev_File_Info *)(file->private_data);
 	unsigned long flags;
 	unsigned int state;
-	pr_debug("+express_bridge_poll status %d %llx", file_info->status_id,
-		 (u64)file_info);
+	pr_debug(DEBUG_HEAD "express_bridge_poll status %d %llx",
+		 file_info->status_id, (u64)file_info);
 
 	if (file_info->status_id == CONNECTED_STATUS ||
 	    file_info->status_id == BIND_STATUS) {
@@ -546,8 +554,8 @@ static unsigned int express_bridge_poll(struct file *file, poll_table *wait)
 	} else {
 		mask = POLLERR;
 	}
-	pr_debug("+express_bridge_poll ok status %d %llx", file_info->status_id,
-		 (u64)file_info);
+	pr_debug(DEBUG_HEAD "express_bridge_poll ok status %d %llx",
+		 file_info->status_id, (u64)file_info);
 
 	return mask;
 }
@@ -563,8 +571,7 @@ static int express_bridge_release(struct inode *inode, struct file *filp)
 {
 	int sleep_cnt = 0;
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
-	pr_debug(DEBUG_HEAD "+enter file close %llx %llx", (u64)filp,
-		 (u64)info);
+	pr_debug(DEBUG_HEAD "enter file close %llx %llx", (u64)filp, (u64)info);
 
 	u64 t_buf[2];
 	int err = 0;
@@ -625,20 +632,11 @@ static int express_bridge_release(struct inode *inode, struct file *filp)
 
 	// 注意，不能认为此时可以释放info，因为可能虚拟中断还没回收完成，得等待中断完全结束后，才能执行释放操作，否则会造成内存越界修改
 	// 这里直接等irq完结后才继续下一步操作，保证不出现问题
-	while (atomic_read((atomic_t *)&(info->status_info.irq_is_set)) != 0) {
-		msleep(1);
-		sleep_cnt++;
-		if (sleep_cnt > 1000) {
-			printk(DEBUG_HEAD
-			       " error! irq is keeeping set when release!");
-			break;
-		}
-	}
 
 	// if (atomic_add_return(1, (atomic_t *)&(info->ref_counter)) == 0) {
 	// 	pr_debug(DEBUG_HEAD "bridge file success close release %llx",
 	// 		 (u64)info);
-	kfree(info);
+	delay_free(info, 10000, KERNEL_DATA_TYPE);
 	// 	pr_debug(DEBUG_HEAD "bridge file free ok");
 	// }
 
