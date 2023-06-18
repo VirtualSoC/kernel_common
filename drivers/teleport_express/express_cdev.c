@@ -12,9 +12,6 @@
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
 
-#include <linux/timer.h>
-#include <linux/jiffies.h>
-
 #define DEBUG_HEAD "express_cdev "
 // #define STD_DEBUG_LOG
 
@@ -66,12 +63,13 @@ typedef struct {
 #define IOC_GET_GBUFFER_ID _IOW(IOC_MAGIC, 3, int)
 #define IOC_FLUSH_GBUFFER _IO(IOC_MAGIC, 4)
 #define IOC_PUT_GBUFFER_INFO _IOWR(IOC_MAGIC, 5, int)
-#define IOC_RELEASE_GBUFFER _IO(IOC_MAGIC, 6)
+#define IOC_GPU_CTROL_GBUFFER _IO(IOC_MAGIC, 6)
 #define IOC_GPU_THREAD_FLUSH_GBUFFER _IO(IOC_MAGIC, 7)
 #define IOC_SYNC_GBUFFER _IO(IOC_MAGIC, 8)
 #define IOC_GET_DEBUG_SETTING _IOW(IOC_MAGIC, 9, int)
+#define IOC_GPU_TOUCH_GBUFFER _IO(IOC_MAGIC, 10)
 
-#define IOC_MAXNR 9
+#define IOC_MAXNR 10
 
 #define GBUFFER_DOWNLOAD (1 << 0)
 #define GBUFFER_UPLOAD (2 << 0)
@@ -93,8 +91,6 @@ typedef struct {
 
 #define FUNID_Sync_Gbuffer                                                     \
 	(DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, HOST_SYNC_FUN_ID(5)))
-
-
 
 #define FUNID_GPU_Gbuffer_Download                                             \
 	(DEVICE_FUN_ID(EXPRESS_GPU_DEVICE_ID, SYNC_FUN_ID(5001)))
@@ -121,13 +117,11 @@ static vm_fault_t express_mmap_fault(struct vm_fault *vmf)
 
 	u64 offset = vmf->pgoff << PAGE_SHIFT;
 
-	file_info->is_mapped = 1;
-
 	if (vmf->pgoff > file_info->page_num) {
 		printk(DEBUG_HEAD
-		       "error offset %d size %d page_num %d gpoff %ld",
+		       "error offset %d size %u page_num %d gpoff %llu",
 		       offset, file_info->virt_size, file_info->page_num,
-		       vmf->pgoff);
+		       (u64)vmf->pgoff);
 		return VM_FAULT_SIGBUS;
 	}
 
@@ -225,7 +219,7 @@ static int create_gbuffer_vmem(Dev_File_Info *info, u64 map_size)
 	ensure_data_in_page(virt_addr, map_size, VKERNEL_DATA_TYPE);
 
 	if (virt_addr == NULL) {
-		printk(DEBUG_HEAD "vmalloc error nomem size %d %dGB", map_size,
+		printk(DEBUG_HEAD "vmalloc error nomem size %llu %lluGB", map_size,
 		       map_size / 1024 / 1024);
 		return -ENOMEM;
 	}
@@ -293,8 +287,6 @@ static void destroy_gbuffer_vmem(Dev_File_Info *info)
 			vfree(info->virt_addr_pages);
 		}
 
-		printk(DEBUG_HEAD "gbuffer_id %llx release put_page",
-		       info->gbuffer_id);
 		info->virt_addr_pages = NULL;
 	}
 
@@ -302,6 +294,9 @@ static void destroy_gbuffer_vmem(Dev_File_Info *info)
 		vfree(info->virt_addr);
 		info->virt_addr = NULL;
 	}
+
+	printk(DEBUG_HEAD "gbuffer_id %llx release data size %u",
+			info->gbuffer_id, info->virt_size);
 
 	info->is_alloced = 0;
 
@@ -405,8 +400,9 @@ static void sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param,
 static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 			       unsigned long arg)
 {
-	struct page *now_one_page;
-	int page_num, ret_num, err;
+	// struct page *now_one_page;
+	// int page_num;
+	int ret_num, err;
 	u64 t_buf[4];
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
 
@@ -432,7 +428,8 @@ static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 
 	if (_IOC_DIR(cmd) & _IOC_WRITE) {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
-		if (!access_ok(VERIFY_WRITE, (void __user *)arg, _IOC_SIZE(cmd))) {
+		if (!access_ok(VERIFY_WRITE, (void __user *)arg,
+			       _IOC_SIZE(cmd))) {
 #else
 		if (!access_ok((void __user *)arg, _IOC_SIZE(cmd))) {
 #endif
@@ -443,28 +440,8 @@ static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 
 	switch (cmd) {
 	case IOC_PIN_ONE_PAGE: {
-		// page_num = get_user_pages_fast(((u64)arg) & PAGE_MASK, 1, false,
-		// 			       &now_one_page);
-		// if (page_num == 1) {
-		// 	return 0;
-		// } else {
-		// 	printk(DEBUG_HEAD "error! IOC_PIN_ONE_PAGE %d",
-		// 	       page_num);
-		// 	return -EFAULT;
-		// }
 	} break;
 	case IOC_PUT_ONE_PAGE: {
-		// page_num = get_user_pages_fast(((u64)arg) & PAGE_MASK, 1, false,
-		// 			       &now_one_page);
-		// if (page_num == 1) {
-		// 	put_page(now_one_page);
-		// 	put_page(now_one_page);
-		// 	return 0;
-		// } else {
-		// 	printk(DEBUG_HEAD "error! IOC_PIN_ONE_PAGE %d",
-		// 	       page_num);
-		// 	return -EFAULT;
-		// }
 	} break;
 	case IOC_GET_GBUFFER_ID: {
 		ret_num = copy_to_user((void __user *)arg,
@@ -535,15 +512,21 @@ static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 		// printk(DEBUG_HEAD "IOC_PUT_GBUFFER_INFO ok");
 
 	} break;
-	case IOC_RELEASE_GBUFFER: {
-		if (file_info->gbuffer_id != 0 || file_info->is_mapped ||
-		    file_info->host_has_data) {
+	case IOC_GPU_CTROL_GBUFFER: {
+		if (file_info->is_mapped) {
 			printk(DEBUG_HEAD
 			       "release mapped gbuffer is_mapped %d host_has_data %d\n",
 			       file_info->is_mapped, file_info->host_has_data);
 			return -EPERM;
 		}
-		destroy_gbuffer_vmem(file_info);
+		file_info->host_has_data = 1;
+		if (file_info->is_alloced) {
+			printk(DEBUG_HEAD "GPU ctrol gbuffer: release vmalloc");
+			destroy_gbuffer_vmem(file_info);
+		}
+	} break;
+	case IOC_GPU_TOUCH_GBUFFER: {
+		file_info->host_has_data = 1;
 	} break;
 	case IOC_GPU_THREAD_FLUSH_GBUFFER: {
 		if (file_info->gbuffer_id != 0) {
@@ -708,18 +691,6 @@ static ssize_t express_display_write(struct file *filp, const char __user *buf,
 	// return 1;
 }
 
-struct timer_list_data {
-	struct timer_list timer;
-	void *free_ptr;
-};
-
-static void auto_free_timer(struct timer_list *timer)
-{
-	struct timer_list_data *timer_data = (struct timer_list_data *)timer;
-	printk(DEBUG_HEAD "auto_free_timer free %llx", timer_data->free_ptr);
-	vfree(timer_data->free_ptr);
-	kfree(timer_data);
-}
 
 /**
  * @brief 字符设备关闭时会调用的函数，字符设备关闭时，会往pipeline内写入一个fun_id为0的调用，假如Qemu端有设置remove_context函数指针的话，这个调用会触发相应的处理线程的退出和资源的清理
@@ -733,7 +704,6 @@ static void auto_free_timer(struct timer_list *timer)
 static int express_cdev_release(struct inode *inode, struct file *filp)
 {
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
-	struct timer_list_data *free_timer;
 
 	u64 t_buf[4];
 	int err = 0;
@@ -766,14 +736,9 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 	       info->gbuffer_id, (u64)info, (int)info->has_sent,
 	       info->device_id, (int)current->pid, (int)current->tgid);
 
-
 	// 干脆等10s后释放，避免有调用还在host那边的情况
 	// 一般情况下，以系统能够跑起来的速度，10s也应该够了
 	// 除非传到host端的异步调用极其费时间，导致延迟超过了10s
-	free_timer = kmalloc(sizeof(struct timer_list_data), GFP_KERNEL);
-	timer_setup(&(free_timer->timer), auto_free_timer, 0);
-	free_timer->timer.expires = jiffies + msecs_to_jiffies(10000);
-	free_timer->free_ptr = info;
 
 	if (info->has_sent) {
 		t_buf[0] = DEVICE_FUN_ID(info->device_id,
@@ -785,48 +750,22 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 						   (char *)t_buf, 16,
 						   VKERNEL_DATA_TYPE,
 						   KERNEL_DATA_TYPE);
-		
+
 		// 使用timer来解决被中断情况下的，info释放问题
 		if (err < 0) {
-			printk(DEBUG_HEAD "terminate with error %d (try free with timer)", err);
-			
+			printk(DEBUG_HEAD
+			       "terminate with error %d (try free with timer)",
+			       err);
+
 			// 被中断的情况下，要等20s
-			free_timer->timer.expires = jiffies + msecs_to_jiffies(20000);
-			add_timer(&(free_timer->timer));
+			delay_free(info, 20000, VKERNEL_DATA_TYPE);
 			return 0;
 		}
 	}
 
-	add_timer(&(free_timer->timer));
-	// vfree(info);
+	delay_free(info, 10000, VKERNEL_DATA_TYPE);
 
-	// info->should_free = 1;
-
-	// // display和gpu都得调用这个，因为不调用这个就没法确定什么时候该释放info
-	// // 因为两者都可能有还在路上未返回的调用，可能会出现双重释放的问题
-	// if (info->has_sent) {
-	// 	t_buf[0] = DEVICE_FUN_ID(info->device_id,
-	// 				 EXPRESS_TERMINATE_FUN_ID);
-	// 	t_buf[1] = 0;
-
-	// 	err = exchange_with_serialize_data((Express_Status_Info *)info,
-	// 					   (char *)t_buf, 16,
-	// 					   VKERNEL_DATA_TYPE,
-	// 					   KERNEL_DATA_TYPE);
-
-	// 	if (atomic_add_return(1, (atomic_t *)&(info->ref_counter)) ==
-	// 	    0) {
-	// 		vfree(info);
-	// 	}
-	// } else {
-	// 	// 没有write过，没有ioctl，FUNID_GPU_Alloc...等过，就一定不会有路上的调用，调用到回调函数
-	// 	vfree(info);
-	// }
-
-	// if(info->device_id != EXPRESS_GPU_DEVICE_ID && atomic_read((atomic_t *)&(info->ref_counter)) == 0) {
-	// 	vfree(info);
-	// }
-	printk(DEBUG_HEAD "relase ok %llx", (u64)info);
+	printk(DEBUG_HEAD "release ok %llx", (u64)info);
 
 	return err;
 }
@@ -846,7 +785,7 @@ static int express_cdev_mmap(struct file *filp, struct vm_area_struct *vma)
 	// }
 
 	if (map_size > 255 * 1024 * 1024) {
-		printk(DEBUG_HEAD "map size is over 255M: %d", map_size);
+		printk(DEBUG_HEAD "map size is over 255M: %llu", map_size);
 		return -ENOMEM;
 	}
 
@@ -854,7 +793,7 @@ static int express_cdev_mmap(struct file *filp, struct vm_area_struct *vma)
 	    (info->gbuffer_info.size < map_size - PAGE_SIZE ||
 	     info->gbuffer_info.size > map_size)) {
 		printk(DEBUG_HEAD
-		       "map_size %d is not equal to gbuffer size %d id %llx\n",
+		       "map_size %d is not equal to gbuffer size %llu id %llx\n",
 		       info->gbuffer_info.size, map_size, info->gbuffer_id);
 		return -EFAULT;
 	}
@@ -874,13 +813,14 @@ static int express_cdev_mmap(struct file *filp, struct vm_area_struct *vma)
 
 mmapped_ok:
 	printk(DEBUG_HEAD
-	       "gbuffer_id %llx info %llx tid %d pid %d mm:%p mmap size %d page_num %d pgoff %ld prot %ld addr %llx start %llx",
+	       "gbuffer_id %llx info %llx tid %d pid %d mm:%p mmap size %llu page_num %d addr %llx start %llx",
 	       info->gbuffer_id, (u64)info, (int)current->pid,
 	       (int)current->tgid, vma->vm_mm, map_size, info->page_num,
-	       vma->vm_pgoff, vma->vm_page_prot, (u64)info->virt_addr,
-	       (u64)vma->vm_start);
+	       (u64)info->virt_addr, (u64)vma->vm_start);
 
 	vma->vm_private_data = info;
+
+	info->is_mapped = 1;
 
 	vma->vm_flags |= VM_SHARED | VM_DONTEXPAND | VM_DONTDUMP;
 	vma->vm_ops = &express_vm_ops;
