@@ -12,7 +12,7 @@
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
 
-#define DEBUG_HEAD "express_cdev "
+#define DEBUG_HEAD "express_gpu "
 // #define STD_DEBUG_LOG
 
 #include <linux/teleport_express.h>
@@ -107,7 +107,7 @@ static struct cdev express_display_dev;
 static struct class *teleport_express_cls;
 static struct class *express_display_cls;
 
-static const struct Express_Dev express_cdev_driver;
+static const struct Express_Dev express_gpu_driver;
 
 static u32 static_gbuffer_id = 1;
 
@@ -159,7 +159,7 @@ static const struct vm_operations_struct express_vm_ops = {
  * @param filp 
  * @return int 
  */
-static int express_cdev_open(struct inode *inode, struct file *filp)
+static int express_gpu_open(struct inode *inode, struct file *filp)
 {
 	// 这里使用vmalloc来分配实际上比较浪费空间（因为它分配至少一个页面），但是为了为了与vrit_addr兼容的传递gbuffer_info，故而修改为一致的虚拟地址
 	// Dev_File_Info *file_info = kzalloc(sizeof(Dev_File_Info), GFP_KERNEL);
@@ -167,7 +167,7 @@ static int express_cdev_open(struct inode *inode, struct file *filp)
 	get_page(vmalloc_to_page(file_info));
 
 	express_status_info_init(&(file_info->status_info),
-				 &express_cdev_driver);
+				 &express_gpu_driver);
 
 	printk(DEBUG_HEAD "file %llx open by %d %d", (u64)file_info,
 	       current->pid, current->tgid);
@@ -196,7 +196,7 @@ static int express_cdev_open(struct inode *inode, struct file *filp)
  * @param off 偏移值，应该为0
  * @return ssize_t
  */
-static ssize_t express_cdev_read(struct file *filp, char __user *buf,
+static ssize_t express_gpu_read(struct file *filp, char __user *buf,
 				 size_t len, loff_t *off)
 {
 	//暂时抛弃read
@@ -397,7 +397,7 @@ static void sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param,
 	return;
 }
 
-static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
+static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
 			       unsigned long arg)
 {
 	// struct page *now_one_page;
@@ -586,11 +586,11 @@ static long express_cdev_ioctl(struct file *filp, unsigned int cmd,
 	return 0;
 }
 
-static long express_cdev_compat_ioctl(struct file *filp, unsigned int cmd,
+static long express_gpu_compat_ioctl(struct file *filp, unsigned int cmd,
 				      unsigned long arg)
 {
 	void __user *arg64 = compat_ptr(arg);
-	return express_cdev_ioctl(filp, cmd, (unsigned long)arg64);
+	return express_gpu_ioctl(filp, cmd, (unsigned long)arg64);
 }
 
 /**
@@ -610,7 +610,7 @@ static long express_cdev_compat_ioctl(struct file *filp, unsigned int cmd,
  * @param off 
  * @return ssize_t 
  */
-static ssize_t express_cdev_write(struct file *filp, const char __user *buf,
+static ssize_t express_gpu_write(struct file *filp, const char __user *buf,
 				  size_t len, loff_t *off)
 {
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
@@ -701,7 +701,7 @@ static ssize_t express_display_write(struct file *filp, const char __user *buf,
  * @param filp 
  * @return int 
  */
-static int express_cdev_release(struct inode *inode, struct file *filp)
+static int express_gpu_release(struct inode *inode, struct file *filp)
 {
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
 
@@ -770,7 +770,7 @@ static int express_cdev_release(struct inode *inode, struct file *filp)
 	return err;
 }
 
-static int express_cdev_mmap(struct file *filp, struct vm_area_struct *vma)
+static int express_gpu_mmap(struct file *filp, struct vm_area_struct *vma)
 {
 	u64 map_size = vma->vm_end - vma->vm_start;
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
@@ -831,27 +831,27 @@ mmapped_ok:
  * 需要新建的字符设备的一些系统调用函数，该设备应该不可以seek
  * 
  */
-static struct file_operations cdev_fops = {
+static struct file_operations gpu_fops = {
 	.owner = THIS_MODULE,
-	.open = express_cdev_open,
-	.read = express_cdev_read,
-	.write = express_cdev_write,
-	.mmap = express_cdev_mmap,
-	.unlocked_ioctl = express_cdev_ioctl,
-	.compat_ioctl = express_cdev_compat_ioctl,
+	.open = express_gpu_open,
+	.read = express_gpu_read,
+	.write = express_gpu_write,
+	.mmap = express_gpu_mmap,
+	.unlocked_ioctl = express_gpu_ioctl,
+	.compat_ioctl = express_gpu_compat_ioctl,
 	.llseek = no_llseek,
-	.release = express_cdev_release,
+	.release = express_gpu_release,
 };
 
 static struct file_operations display_fops = {
 	.owner = THIS_MODULE,
-	.open = express_cdev_open,
-	.read = express_cdev_read,
+	.open = express_gpu_open,
+	.read = express_gpu_read,
 	.write = express_display_write,
-	// .unlocked_ioctl = express_cdev_ioctl,
-	// .compat_ioctl = express_cdev_compat_ioctl,
+	// .unlocked_ioctl = express_gpu_ioctl,
+	// .compat_ioctl = express_gpu_compat_ioctl,
 	.llseek = no_llseek,
-	.release = express_cdev_release,
+	.release = express_gpu_release,
 };
 
 // 下面这两个函数没有作用
@@ -873,7 +873,7 @@ static struct file_operations display_fops = {
  * @brief 初始化用于对外提供交互的字符设备
  * 
  */
-static void express_cdev_init(struct device *parent)
+static void express_gpu_init(struct device *parent)
 {
 	dev_t my_dev;
 	int major;
@@ -892,7 +892,7 @@ static void express_cdev_init(struct device *parent)
 	express_device_major = major;
 
 	//使用主设备号添加设备，只添加一个次设备
-	cdev_init(&express_char_dev, &cdev_fops);
+	cdev_init(&express_char_dev, &gpu_fops);
 
 	cdev_init(&express_display_dev, &display_fops);
 
@@ -927,7 +927,7 @@ static void express_cdev_init(struct device *parent)
 	//express_printf(DEBUG_HEAD"device ready ok\n");
 }
 
-static void express_cdev_remove(void)
+static void express_gpu_remove(void)
 {
 	//remove操作需要移除设备，释放设备号
 	device_destroy(teleport_express_cls, MKDEV(express_device_major, 0));
@@ -940,11 +940,11 @@ static void express_cdev_remove(void)
 	teleport_express_cls = NULL;
 }
 
-// static void express_cdev_release_callback(Express_Status_Info *info,
+// static void express_gpu_release_callback(Express_Status_Info *info,
 // 					  void *private_data)
 // {
 // 	Dev_File_Info *file_info = (Dev_File_Info *)info;
-// 	// printk(DEBUG_HEAD "express_cdev_release_callback %llx", (u64)info);
+// 	// printk(DEBUG_HEAD "express_gpu_release_callback %llx", (u64)info);
 // 	if (file_info != NULL &&
 // 	    atomic_sub_return(1, (atomic_t *)&(file_info->ref_counter)) == 0) {
 // 		if (file_info->should_free) {
@@ -955,18 +955,18 @@ static void express_cdev_remove(void)
 // 	return;
 // }
 
-static const struct Express_Dev express_cdev_driver = {
+static const struct Express_Dev express_gpu_driver = {
 	.device_id = 0,
 	.type = 1,
-	.name = "express_cdev",
-	.probe = express_cdev_init,
-	.remove = express_cdev_remove,
-	// .ack_handle = express_cdev_release_callback,
+	.name = "express_gpu",
+	.probe = express_gpu_init,
+	.remove = express_gpu_remove,
+	// .ack_handle = express_gpu_release_callback,
 	// .irq_handle = NULL,
 
 };
 
-module_express_driver(express_cdev_driver);
+module_express_driver(express_gpu_driver);
 MODULE_AUTHOR("gaodi<gaodi.sec@qq.com>");
 MODULE_DESCRIPTION("express chardev driver");
 MODULE_LICENSE("GPL");
