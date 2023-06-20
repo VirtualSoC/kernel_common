@@ -196,8 +196,8 @@ static int express_gpu_open(struct inode *inode, struct file *filp)
  * @param off 偏移值，应该为0
  * @return ssize_t
  */
-static ssize_t express_gpu_read(struct file *filp, char __user *buf,
-				 size_t len, loff_t *off)
+static ssize_t express_gpu_read(struct file *filp, char __user *buf, size_t len,
+				loff_t *off)
 {
 	//暂时抛弃read
 
@@ -219,8 +219,8 @@ static int create_gbuffer_vmem(Dev_File_Info *info, u64 map_size)
 	ensure_data_in_page(virt_addr, map_size, VKERNEL_DATA_TYPE);
 
 	if (virt_addr == NULL) {
-		printk(DEBUG_HEAD "vmalloc error nomem size %llu %lluGB", map_size,
-		       map_size / 1024 / 1024);
+		printk(DEBUG_HEAD "vmalloc error nomem size %llu %lluGB",
+		       map_size, map_size / 1024 / 1024);
 		return -ENOMEM;
 	}
 
@@ -296,7 +296,7 @@ static void destroy_gbuffer_vmem(Dev_File_Info *info)
 	}
 
 	printk(DEBUG_HEAD "gbuffer_id %llx release data size %u",
-			info->gbuffer_id, info->virt_size);
+	       info->gbuffer_id, info->virt_size);
 
 	info->is_alloced = 0;
 
@@ -398,7 +398,7 @@ static void sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param,
 }
 
 static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
-			       unsigned long arg)
+			      unsigned long arg)
 {
 	// struct page *now_one_page;
 	// int page_num;
@@ -587,7 +587,7 @@ static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
 }
 
 static long express_gpu_compat_ioctl(struct file *filp, unsigned int cmd,
-				      unsigned long arg)
+				     unsigned long arg)
 {
 	void __user *arg64 = compat_ptr(arg);
 	return express_gpu_ioctl(filp, cmd, (unsigned long)arg64);
@@ -611,7 +611,7 @@ static long express_gpu_compat_ioctl(struct file *filp, unsigned int cmd,
  * @return ssize_t 
  */
 static ssize_t express_gpu_write(struct file *filp, const char __user *buf,
-				  size_t len, loff_t *off)
+				 size_t len, loff_t *off)
 {
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
 	u64 invoke_id = 0;
@@ -690,7 +690,6 @@ static ssize_t express_display_write(struct file *filp, const char __user *buf,
 	// return (ssize_t)end.tv_nsec-ini.tv_nsec;
 	// return 1;
 }
-
 
 /**
  * @brief 字符设备关闭时会调用的函数，字符设备关闭时，会往pipeline内写入一个fun_id为0的调用，假如Qemu端有设置remove_context函数指针的话，这个调用会触发相应的处理线程的退出和资源的清理
