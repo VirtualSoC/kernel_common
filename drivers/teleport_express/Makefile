@@ -1,6 +1,6 @@
 obj-y += teleport_express.o
 
-obj-m += express_cdev.o
+obj-m += express_gpu.o
 
 obj-m += express_touchscreen.o
 
