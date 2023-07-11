@@ -71,8 +71,8 @@ typedef struct {
 
 #define IOC_MAXNR 10
 
-#define GBUFFER_DOWNLOAD (1 << 0)
-#define GBUFFER_UPLOAD (2 << 0)
+#define GBUFFER_HOST_TO_GUEST (1 << 0)
+#define GBUFFER_GUEST_TO_HOST (2 << 0)
 
 #define HBM_USE_CPU_READ (1ULL << 0) /**< CPU read buffer */
 #define HBM_USE_CPU_WRITE (1ULL << 1) /**< CPU write memory */
@@ -84,18 +84,18 @@ typedef struct {
 #define FUNID_Alloc_Gbuffer                                                    \
 	(DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, HOST_SYNC_FUN_ID(2)))
 
-#define FUNID_Gbuffer_Download                                                 \
+#define FUNID_Gbuffer_Host_To_Guest                                                 \
 	(DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, SYNC_FUN_ID(3)))
 
-#define FUNID_Gbuffer_Upload (DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, 4))
+#define FUNID_Gbuffer_Guest_To_Host (DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, 4))
 
 #define FUNID_Sync_Gbuffer                                                     \
 	(DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, HOST_SYNC_FUN_ID(5)))
 
-#define FUNID_GPU_Gbuffer_Download                                             \
+#define FUNID_GPU_Gbuffer_Host_To_Guest                                             \
 	(DEVICE_FUN_ID(EXPRESS_GPU_DEVICE_ID, SYNC_FUN_ID(5001)))
 
-#define FUNID_GPU_Gbuffer_Upload (DEVICE_FUN_ID(EXPRESS_GPU_DEVICE_ID, 5002))
+#define FUNID_GPU_Gbuffer_Guest_To_Host (DEVICE_FUN_ID(EXPRESS_GPU_DEVICE_ID, 5002))
 
 #define FUNID_GPU_Alloc_Gbuffer                                                \
 	(DEVICE_FUN_ID(EXPRESS_GPU_DEVICE_ID, HOST_SYNC_FUN_ID(5003)))
@@ -311,11 +311,11 @@ static void sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param,
 
 	// @todo 确认以下逻辑是否与系统内保持一致
 	if (file_info->is_mapped == 0) {
-		if (sync_param == GBUFFER_UPLOAD) {
+		if (sync_param == GBUFFER_GUEST_TO_HOST) {
 			return;
 		}
 		if (file_info->is_alloced == 0) {
-			if (sync_param == GBUFFER_DOWNLOAD) {
+			if (sync_param == GBUFFER_HOST_TO_GUEST) {
 				err = create_gbuffer_vmem(file_info,
 							  file_info->virt_size);
 				if (err < 0) {
@@ -363,16 +363,16 @@ static void sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param,
 	}
 
 	if (is_display) {
-		if (sync_param == GBUFFER_UPLOAD) {
-			t_buf[0] = FUNID_Gbuffer_Upload;
+		if (sync_param == GBUFFER_GUEST_TO_HOST) {
+			t_buf[0] = FUNID_Gbuffer_Guest_To_Host;
 		} else {
-			t_buf[0] = FUNID_Gbuffer_Download;
+			t_buf[0] = FUNID_Gbuffer_Host_To_Guest;
 		}
 	} else {
-		if (sync_param == GBUFFER_UPLOAD) {
-			t_buf[0] = FUNID_GPU_Gbuffer_Upload;
+		if (sync_param == GBUFFER_GUEST_TO_HOST) {
+			t_buf[0] = FUNID_GPU_Gbuffer_Guest_To_Host;
 		} else {
-			t_buf[0] = FUNID_GPU_Gbuffer_Download;
+			t_buf[0] = FUNID_GPU_Gbuffer_Host_To_Guest;
 		}
 	}
 	t_buf[1] = 1;
@@ -457,11 +457,11 @@ static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
 		if (file_info->virt_addr == NULL) {
 			return -ENXIO;
 		}
-		if ((u64)arg == GBUFFER_UPLOAD &&
+		if ((u64)arg == GBUFFER_GUEST_TO_HOST &&
 		    (file_info->gbuffer_info.usage & HBM_USE_CPU_WRITE) == 0) {
 			return -EFAULT;
 		}
-		if ((u64)arg == GBUFFER_DOWNLOAD &&
+		if ((u64)arg == GBUFFER_HOST_TO_GUEST &&
 		    ((file_info->gbuffer_info.usage & HBM_USE_CPU_READ) == 0 ||
 		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) ==
 			     0)) {
@@ -535,11 +535,11 @@ static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
 		if (file_info->virt_addr == NULL) {
 			return -ENXIO;
 		}
-		if ((u64)arg == GBUFFER_UPLOAD &&
+		if ((u64)arg == GBUFFER_GUEST_TO_HOST &&
 		    (file_info->gbuffer_info.usage & HBM_USE_CPU_WRITE) == 0) {
 			return -EFAULT;
 		}
-		if ((u64)arg == GBUFFER_DOWNLOAD &&
+		if ((u64)arg == GBUFFER_HOST_TO_GUEST &&
 		    ((file_info->gbuffer_info.usage & HBM_USE_CPU_READ) == 0 ||
 		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) ==
 			     0)) {
