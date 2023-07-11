@@ -22,8 +22,10 @@ obj-m += express_mic.o
 obj-m += express_bridge.o
 
 obj-m += express_camera.o
+
 obj-m += express_sync.o
 
+obj-m += express_codec.o
 
 KERNELDIR := ***
 
