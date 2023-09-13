@@ -29,6 +29,7 @@ typedef struct {
 
 	int f_flags;
 
+    CodecDMABuffer *dma_buf;
 } Dev_File_Info;
 
 static int now_opening_num = 0;
@@ -37,23 +38,7 @@ static int express_device_major;
 static struct cdev express_codec_dev;
 static struct class *express_cls;
 
-static int read_buf_size_conf = 1024 * 1025;
-
 static const struct Express_Dev express_codec_driver;
-
-#define HAS_INCOMING_DATA(read_data)                                            \
-	((read_data)->guest_read_loc != (read_data)->host_write_loc)
-
-#define GET_READ_DATA_LEN(read_data)                                           \
-	(((read_data)->host_write_loc - (read_data)->guest_read_loc +          \
-	  (read_data)->data_size) %                                            \
-	 (read_data)->data_size)
-
-#define IOC_MAGIC 0xE6
-
-#define IOC_CALLBACK _IOW(IOC_MAGIC, 1, int)
-
-#define IOC_MAXNR 1
 
 /**
  * @brief 字符设备的打开函数，直接调用了noseekable_open函数，表示该文件不支持seek操作
@@ -64,20 +49,14 @@ static const struct Express_Dev express_codec_driver;
  */
 static int express_codec_open(struct inode *inode, struct file *filp)
 {
-	pr_debug("express_codec_open called");
+	printk("express_codec_open called");
 
 	Dev_File_Info *codec_dev_file_info;
 
-	pr_debug(DEBUG_HEAD "file open by %d %d file %llx", current->pid,
+	printk(DEBUG_HEAD "file open by %d %d file %llx", current->pid,
 		 current->tgid, (u64)filp);
 
-	if (atomic_read((atomic_t *)&now_opening_num) >= 128) {
-		return -EMFILE;
-	}
-
 	codec_dev_file_info = kzalloc(sizeof(Dev_File_Info), GFP_KERNEL);
-
-	atomic_add(1, (atomic_t *)&now_opening_num);
 
 	express_status_info_init(&(codec_dev_file_info->status_info),
 				 &express_codec_driver);
@@ -86,13 +65,15 @@ static int express_codec_open(struct inode *inode, struct file *filp)
 
 	codec_dev_file_info->f_flags = filp->f_flags;
 
+	init_waitqueue_head(&codec_dev_file_info->read_queue);
+
 	filp->private_data = (void *)codec_dev_file_info;
 
 	return nonseekable_open(inode, filp);
 }
 
 /**
- * @brief 
+ * @brief read a callback. blocks until a callback has arrived.
  * 
  * @param filp 文件指针，标识设备
  * @param buf 实际需要释放的用户态内存指针
@@ -103,9 +84,45 @@ static int express_codec_open(struct inode *inode, struct file *filp)
 static ssize_t express_codec_read(struct file *filp, char __user *buf,
 				   size_t len, loff_t *off)
 {
-	pr_debug("express_codec_read called");
-	// todo: implement read
-	return -EFAULT;
+	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
+	CodecDMABuffer *dma_buf = file_info->dma_buf;
+
+	int err;
+
+	if (dma_buf == NULL) {
+		pr_err(DEBUG_HEAD "read no dmabuf!");
+		return -EFAULT;
+	}
+	while (dma_buf->guest_idx >= dma_buf->host_idx) {
+		// wait until a callback becomes available
+		wait_event_interruptible_timeout(file_info->read_queue,
+				file_info->should_free || (dma_buf->guest_idx < dma_buf->host_idx), 1);
+		if (file_info->should_free) {
+			return 0;
+		}
+	}
+
+	// great, callback is available
+
+	if (len < sizeof(CodecCallbackData)) {
+		pr_err(DEBUG_HEAD "read buffer too small! len %zu required %lu",
+		       len, sizeof(CodecCallbackData));
+		return -ENOMEM;
+	}
+
+	err = copy_to_user(
+		buf, &dma_buf->data[dma_buf->guest_idx % CODEC_CALLBACK_BUFFER_LEN],
+		sizeof(CodecCallbackData));
+	if (err != 0) {
+		pr_err(DEBUG_HEAD
+				"read copy_to_user error %llx",
+				(u64)file_info);
+		return -EFAULT;
+	}
+
+	atomic_add(1, (atomic_t *)&(dma_buf->guest_idx));
+
+	return sizeof(CodecCallbackData);
 }
 
 /**
@@ -128,7 +145,7 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 static ssize_t express_codec_write(struct file *filp, const char __user *buf,
 				  size_t len, loff_t *off)
 {
-	pr_debug("express_codec_write called");
+	printk("express_codec_write called");
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
 	int write_cnt;
 
@@ -140,17 +157,13 @@ static ssize_t express_codec_write(struct file *filp, const char __user *buf,
 		exchange_with_serialize_data((Express_Status_Info *)file_info,
 					     (char *)buf, len, USER_DATA_TYPE,
 					     USER_DATA_TYPE);
-	
-	if (write_cnt > 0) {
-		atomic_add(write_cnt, (atomic_t *)&(file_info->ref_counter));
-	}
 
 	return write_cnt;
 }
 
 /**
  * Express codec driver ioctl
- * IOC_CALLBACK: enable host-side callbacks.
+ * IOC_ENABLE_CALLBACK: enable host-side callbacks.
 */
 static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 				 unsigned long arg)
@@ -169,14 +182,24 @@ static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 		return -ENOTTY;
 	}
 
-	if (arg == 0) {
-		pr_err("[%s] command numer [%d] error arg\n", __func__,
-		       _IOC_NR(cmd));
-		return -ENOTTY;
-	}
-
 	switch (cmd) {
-	case IOC_CALLBACK: {
+	case IOC_ENABLE_CALLBACK: {
+		if (file_info->dma_buf != NULL) {
+			break;
+		}
+
+		file_info->dma_buf = (CodecDMABuffer *)kzalloc(sizeof(CodecDMABuffer), GFP_KERNEL);
+
+		file_info->dma_buf->size = sizeof(CodecDMABuffer);
+
+		register_teleport_DMA_buffer(
+			&(file_info->status_info),
+			(char *)file_info->dma_buf,
+			sizeof(CodecDMABuffer),
+			KERNEL_DATA_TYPE);
+
+		atomic_set((atomic_t *)&(file_info->status_info.irq_enable), 1);
+		register_teleport_irq(&(file_info->status_info), NULL);
 
 	} break;
 
@@ -206,11 +229,11 @@ static long express_codec_compat_ioctl(struct file *filp, unsigned int cmd,
  */
 static int express_codec_release(struct inode *inode, struct file *filp)
 {
-	pr_debug("express_codec_release called");
+	printk("express_codec_release called");
 
 	int sleep_cnt = 0;
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
-	pr_debug(DEBUG_HEAD "+enter file close %llx %llx", (u64)filp,
+	printk(DEBUG_HEAD "+enter file close %llx %llx", (u64)filp,
 		 (u64)info);
 
 	int err = 0;
@@ -222,41 +245,34 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 	// 避免文件被关闭两次
 	filp->private_data = NULL;
 
-	info->should_free = 1;
+	atomic_set((atomic_t *)&(info->status_info.irq_enable), 0);
 
-	// wake_up_all(&info->read_queue);
+	wake_up_all(&info->read_queue);
 
-	pr_debug(DEBUG_HEAD "file close by %d %d name %s file %llx",
+	printk(DEBUG_HEAD "file close by %d %d name %s file %llx",
 		 current->pid, current->tgid, info->status_info.dev->name,
 		 (u64)filp);
-
-	atomic_set((atomic_t *)&(info->status_info.irq_enable), 0);
 
 	// 注意，就算此时ref_counter加1后等于0，也不能认为此时可以释放info，因为可能虚拟中断还没回收完成，得等待中断完全结束后，才能执行释放操作，否则会造成内存越界修改
 	// 这里直接等irq完结后才继续下一步操作，保证不出现问题
 
-	// while (atomic_read((atomic_t *)&(info->status_info.irq_is_set)) != 0) {
-	// 	msleep(1);
-	// 	sleep_cnt++;
-	// 	if (sleep_cnt > 1000) {
-	// 		printk(DEBUG_HEAD
-	// 		       " error! irq is keeeping set when release!");
-	// 		break;
-	// 	}
-	// }
+	while (atomic_read((atomic_t *)&(info->status_info.irq_is_set)) != 0) {
+		msleep(1);
+		sleep_cnt++;
+		if (sleep_cnt > 1000) {
+			printk(DEBUG_HEAD
+			       " error! irq is keeeping set when release!");
+			break;
+		}
+	}
 
-	// if (atomic_add_return(1, (atomic_t *)&(info->ref_counter)) == 0) {
-	// 	pr_debug(DEBUG_HEAD "codec file success close release %llx",
-	// 		 (u64)info);
-	// 	kfree(info);
-	// 	pr_debug(DEBUG_HEAD "codec file free ok");
-	// }
+	if (info->dma_buf != NULL) {
+	release_teleport_DMA_buffer(info->dma_buf,
+							sizeof(CodecDMABuffer),
+							KERNEL_DATA_TYPE);
+	}
 
-	atomic_sub(1, (atomic_t *)&now_opening_num);
-
-	kfree(info);
-
-	pr_debug(DEBUG_HEAD "codec file close ok %llx", (u64)info);
+	delay_free(info, 10000, KERNEL_DATA_TYPE);
 
 	return 0;
 }
@@ -270,7 +286,6 @@ static struct file_operations fops = {
 	.open = express_codec_open,
 	.read = express_codec_read,
 	.write = express_codec_write,
-	// .poll = express_codec_poll,
 	.unlocked_ioctl = express_codec_ioctl,
 	.compat_ioctl = express_codec_compat_ioctl,
 
@@ -284,7 +299,7 @@ static struct file_operations fops = {
  */
 static void express_codec_init(struct device *parent)
 {
-	pr_debug("express_codec_init called. module init");
+	printk("express_codec_init called. module init");
 
 	dev_t my_dev;
 	int major;
@@ -311,7 +326,7 @@ static void express_codec_init(struct device *parent)
 
 static void express_codec_remove(void)
 {
-	pr_debug("express_codec_remove called. module remove");
+	printk("express_codec_remove called. module remove");
 	//remove操作需要移除设备，释放设备号
 	device_destroy(express_cls, MKDEV(express_device_major, 0));
 	class_destroy(express_cls);
@@ -331,10 +346,11 @@ static void express_codec_irq_handle(Express_Status_Info *info, int buf_index,
 
 	file_info = container_of(info, Dev_File_Info, status_info);
 
-	pr_debug(DEBUG_HEAD "irq handle info %llx file_info %llx",
-		 (unsigned long long)info, (unsigned long long)file_info);
+	printk(DEBUG_HEAD "irq interrupt buf_index %d file_info %p\n",
+			 buf_index, file_info);
 
-	// todo: irq handle
+	wake_up_interruptible(&file_info->read_queue);
+
 	return;
 }
 
@@ -342,16 +358,16 @@ static void express_codec_irq_handle(Express_Status_Info *info, int buf_index,
 // 					    void *private_data)
 // {
 // 	Dev_File_Info *file_info = (Dev_File_Info *)info;
-// 	pr_debug("codec file ref 0 %llx %d %d", (u64)file_info,
+// 	printk("codec file ref 0 %llx %d %d", (u64)file_info,
 // 		 (int)atomic_read((atomic_t *)&file_info->ref_counter),
 // 		 file_info->should_free);
 // 	if (file_info != NULL &&
 // 	    atomic_sub_return(1, (atomic_t *)&(file_info->ref_counter)) == 0) {
 // 		if (file_info->should_free) {
-// 			pr_debug(DEBUG_HEAD "codec file success close %llx",
+// 			printk(DEBUG_HEAD "codec file success close %llx",
 // 				 (u64)file_info);
 // 			kfree(file_info);
-// 			pr_debug(DEBUG_HEAD "codec file free ok");
+// 			printk(DEBUG_HEAD "codec file free ok");
 // 		}
 // 	}
 // 	return;
@@ -364,7 +380,6 @@ static const struct Express_Dev express_codec_driver = {
 	.probe = express_codec_init,
 	.remove = express_codec_remove,
 	.irq_handle = express_codec_irq_handle,
-	// .ack_handle = express_codec_release_callback,
 };
 
 module_express_driver(express_codec_driver);

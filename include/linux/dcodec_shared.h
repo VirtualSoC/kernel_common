@@ -6,62 +6,31 @@
 #ifndef DCODEC_SHARED_H
 #define DCODEC_SHARED_H
 
-#ifndef DCODEC_FUNID
-#define DCODEC_FUNID
-#define DCODEC_FUN_Reserved 0
+// function ids
 #define DCODEC_FUN_InitComponent 1
-#define DCODEC_FUN_DestroyComponent 2
-#define DCODEC_FUN_GetComponentVersion 3
+#define DCODEC_FUN_ResetComponent 2
+#define DCODEC_FUN_DestroyComponent 3
 #define DCODEC_FUN_SendCommand 4
 #define DCODEC_FUN_GetParameter 5
 #define DCODEC_FUN_SetParameter 6
-#define DCODEC_FUN_GetConfig 7
-#define DCODEC_FUN_SetConfig 8
-#define DCODEC_FUN_GetExtensionIndex 9
-#define DCODEC_FUN_GetState 10
-#define DCODEC_FUN_ComponentTunnelRequest 11
-#define DCODEC_FUN_UseBuffer 12
-#define DCODEC_FUN_AllocateBuffer 13
-#define DCODEC_FUN_FreeBuffer 14
-#define DCODEC_FUN_EmptyThisBuffer 15
-#define DCODEC_FUN_FillThisBuffer 16
-#define DCODEC_FUN_SetCallbacks 17
-#define DCODEC_FUN_ComponentDeInit 18
-#define DCODEC_FUN_UseEGLImage 19
-#define DCODEC_FUN_ComponentRoleEnum 20
-#define DCODEC_MAX_FUNID DCODEC_FUN_ComponentRoleEnum
-#endif
+#define DCODEC_FUN_ProcessThisBuffer 7
+#define DCODEC_FUN_SetCallbacks 8
+#define DCODEC_MAX_FUNID DCODEC_FUN_SetCallbacks
 
-#ifndef DCODEC_ID_MAPPING_ARRAY
-#define DCODEC_ID_MAPPING_ARRAY
 static const char *DCODEC_ID_MAPPING[] = {
     "Reserved",
     "InitComponent",
+    "ResetComponent",
     "DestroyComponent",
-    "GetComponentVersion",
     "SendCommand",
     "GetParameter",
     "SetParameter",
-    "GetConfig",
-    "SetConfig",
-    "GetExtensionIndex",
-    "GetState",
-    "ComponentTunnelRequest",
-    "UseBuffer",
-    "AllocateBuffer",
-    "FreeBuffer",
-    "EmptyThisBuffer",
-    "FillThisBuffer",
+    "ProcessThisBuffer",
     "SetCallbacks",
-    "ComponentDeInit",
-    "UseEGLImage",
-    "ComponentRoleEnum",
 };
-#endif
 
-#ifndef EXPRESS_CODEC_DEVICE_NAME
+// device files
 #define EXPRESS_CODEC_DEVICE_NAME "/dev/express_codec"
-#endif
 
 #ifndef EXPRESS_CODEC_DEVICE_ID
 #define EXPRESS_CODEC_DEVICE_ID ((uint64_t)12)
@@ -81,5 +50,146 @@ static const char *DCODEC_ID_MAPPING[] = {
 #define DEVICE_FUN_ID(device_id, id) (((uint64_t)device_id << 32) | id)
 #endif
 
+// ioctls
+#define IOC_MAGIC 0xE6
+#define IOC_ENABLE_CALLBACK _IOW(IOC_MAGIC, 1, int)
+#define IOC_MAXNR 1
+
+enum {
+    OMX_EventEmptyBufferDone = 0x7F100000,
+    OMX_EventFillBufferDone = 0x7F100001,
+};
+
+enum BufferType { 
+    CODEC_BUFFER_TYPE_SW = 0x1,
+    CODEC_BUFFER_TYPE_HW = 0x2,
+    CODEC_BUFFER_TYPE_INPUT = 0x4,
+    CODEC_BUFFER_TYPE_OUTPUT = 0x8,
+};
+
+typedef struct BufferDesc {
+    uint32_t type; // buffer type
+    uint64_t id; // buffer id
+
+    // the following fields are from OMX_BUFFERHEADERTYPE
+    uint32_t nAllocLen;          /**< size of the buffer allocated, in bytes */
+    uint32_t nFilledLen;         /**< number of bytes currently in the
+                                buffer */
+    uint32_t nOffset;            /**< start offset of valid data in bytes from
+                                the start of the buffer */
+    int64_t nTimeStamp;       /**< Timestamp corresponding to the sample
+                                starting at the first logical sample
+                                boundary in the buffer. Timestamps of
+                                successive samples within the buffer may
+                                be inferred by adding the duration of the
+                                of the preceding buffer to the timestamp
+                                of the preceding buffer.*/
+    uint32_t nFlags;             /**< buffer specific flags */
+
+#ifdef EXPRESS_DEVICE_COMMON_H
+    // host-only
+    Guest_Mem *data; // pointer to guest data
+#endif
+} __attribute__((packed, aligned(4))) BufferDesc;
+
+#define CODEC_CALLBACK_BUFFER_LEN 16
+
+typedef struct {
+	int event;
+	uint32_t data1;
+	uint32_t data2;
+	uint64_t data;
+    uint32_t flags;
+} __attribute__((packed, aligned(4))) CodecCallbackData;
+
+typedef struct {
+	int size;
+	int host_idx;
+	int guest_idx;
+	CodecCallbackData data[CODEC_CALLBACK_BUFFER_LEN];
+} __attribute__((packed, aligned(4))) CodecDMABuffer;
+
+#define CODEC_INPUT_PORT_INDEX 0
+#define CODEC_OUTPUT_PORT_INDEX 1
+#define CODEC_MAX_PORT_INDEX CODEC_OUTPUT_PORT_INDEX
+#define CODEC_AUDIO_INPUT_BUFFER_COUNT 4
+#define CODEC_AUDIO_OUTPUT_BUFFER_COUNT 4
+#define CODEC_VIDEO_INPUT_BUFFER_COUNT 8
+#define CODEC_VIDEO_OUTPUT_BUFFER_COUNT 2 // should be larger
+#define CODEC_AUDIO_OUTPUT_BUFFER_SIZE (9216 * 2)
+
+#ifdef __ANDROID__
+#define LOGE ALOGE
+#define LOGW ALOGW
+#define LOGI ALOGI
+#define LOGD ALOGD
+#define LOGV ALOGV
+#endif
+
+#ifdef OMX_Core_h
+// also used to determine if the host supports a param
+static uint32_t get_omx_param_size(OMX_INDEXTYPE index) {
+    switch ((int)index) {
+        case OMX_IndexParamAudioPcm:
+            return sizeof(OMX_AUDIO_PARAM_PCMMODETYPE);
+
+        case OMX_IndexParamAudioAac:
+            return sizeof(OMX_AUDIO_PARAM_AACPROFILETYPE);
+
+        case OMX_IndexParamAudioMp3:
+            return sizeof(OMX_AUDIO_PARAM_MP3TYPE);
+
+        case OMX_IndexParamAudioVorbis:
+            return sizeof(OMX_AUDIO_PARAM_VORBISTYPE);
+
+        case OMX_IndexParamAudioWma:
+            return sizeof(OMX_AUDIO_PARAM_WMATYPE);
+
+        case OMX_IndexParamAudioRa:
+            return sizeof(OMX_AUDIO_PARAM_RATYPE);
+
+        case OMX_IndexParamAudioFlac:
+            return sizeof(OMX_AUDIO_PARAM_FLACTYPE);
+
+        case OMX_IndexParamAudioMp2:
+            return sizeof(OMX_AUDIO_PARAM_MP2TYPE);
+
+        case OMX_IndexParamAudioAndroidAc3:
+            return sizeof(OMX_AUDIO_PARAM_ANDROID_AC3TYPE);
+
+        case OMX_IndexParamAudioAc3:
+            return sizeof(OMX_AUDIO_PARAM_AC3TYPE);
+
+        case OMX_IndexParamAudioAlac:
+            return sizeof(OMX_AUDIO_PARAM_ALACTYPE);
+
+        case OMX_IndexParamAudioApe:
+            return sizeof(OMX_AUDIO_PARAM_APETYPE);
+
+        case OMX_IndexParamAudioDts:
+            return sizeof(OMX_AUDIO_PARAM_DTSTYPE);
+
+        case OMX_IndexParamAudioFFmpeg:
+            return sizeof(OMX_AUDIO_PARAM_FFMPEGTYPE);
+
+        case OMX_IndexParamVideoWmv:
+            return sizeof(OMX_VIDEO_PARAM_WMVTYPE);
+
+        case OMX_IndexParamVideoRv:
+            return sizeof(OMX_VIDEO_PARAM_RVTYPE);
+
+        case OMX_IndexParamVideoPortFormat:
+            return sizeof(OMX_VIDEO_PARAM_PORTFORMATTYPE);
+
+        case OMX_IndexParamVideoFFmpeg:
+            return sizeof(OMX_VIDEO_PARAM_FFMPEGTYPE);
+
+        default: {
+            LOGE("get_omx_param_size unrecognized index 0x%x!", index);
+            return 0;
+        }
+    }
+}
+#endif
 
 #endif
