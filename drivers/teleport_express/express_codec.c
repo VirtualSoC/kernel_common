@@ -21,14 +21,9 @@
 
 typedef struct {
 	Express_Status_Info status_info;
-
 	wait_queue_head_t read_queue;
-
-	int should_free;
-	int ref_counter;
-
+	int should_exit;
 	int f_flags;
-
     CodecDMABuffer *dma_buf;
 } Dev_File_Info;
 
@@ -85,19 +80,23 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 				   size_t len, loff_t *off)
 {
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
+	if (file_info == NULL) {
+		return 0;
+	}
+
 	CodecDMABuffer *dma_buf = file_info->dma_buf;
-
-	int err;
-
 	if (dma_buf == NULL) {
 		pr_err(DEBUG_HEAD "read no dmabuf!");
 		return -EFAULT;
 	}
+
+	int err;
+
 	while (dma_buf->guest_idx >= dma_buf->host_idx) {
 		// wait until a callback becomes available
 		wait_event_interruptible_timeout(file_info->read_queue,
-				file_info->should_free || (dma_buf->guest_idx < dma_buf->host_idx), 1);
-		if (file_info->should_free) {
+				file_info->should_exit || (dma_buf->guest_idx < dma_buf->host_idx), 1);
+		if (file_info->should_exit) {
 			return 0;
 		}
 	}
@@ -149,6 +148,10 @@ static ssize_t express_codec_write(struct file *filp, const char __user *buf,
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
 	int write_cnt;
 
+	if (file_info == NULL) {
+		return 0;
+	}
+
 	if (len < 16) {
 		return -EINVAL;
 	}
@@ -170,6 +173,10 @@ static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 {
 	int err;
 	Dev_File_Info *file_info = (Dev_File_Info *)filp->private_data;
+	if (file_info == NULL) {
+		return 0;
+	}
+
 	if (_IOC_TYPE(cmd) != IOC_MAGIC) {
 		pr_err("[%s] command type [%c] error!\n", __func__,
 		       _IOC_TYPE(cmd));
@@ -221,7 +228,7 @@ static long express_codec_compat_ioctl(struct file *filp, unsigned int cmd,
 
 
 /**
- * @brief 
+ * @brief close express codec. destroys the host-side component as well.
  * 
  * @param inode 
  * @param filp 
@@ -244,8 +251,18 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 
 	// 避免文件被关闭两次
 	filp->private_data = NULL;
+	info->should_exit = true;
 
 	atomic_set((atomic_t *)&(info->status_info.irq_enable), 0);
+
+	u64 t_buf[2];
+	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CODEC_DEVICE_ID,
+				 SYNC_FUN_ID(DCODEC_FUN_DestroyComponent));
+	t_buf[1] = 0;
+
+	err = exchange_with_serialize_data(
+		(Express_Status_Info *)&info->status_info, (char *)t_buf, 16,
+		VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
 
 	wake_up_all(&info->read_queue);
 
@@ -353,25 +370,6 @@ static void express_codec_irq_handle(Express_Status_Info *info, int buf_index,
 
 	return;
 }
-
-// static void express_codec_release_callback(Express_Status_Info *info,
-// 					    void *private_data)
-// {
-// 	Dev_File_Info *file_info = (Dev_File_Info *)info;
-// 	printk("codec file ref 0 %llx %d %d", (u64)file_info,
-// 		 (int)atomic_read((atomic_t *)&file_info->ref_counter),
-// 		 file_info->should_free);
-// 	if (file_info != NULL &&
-// 	    atomic_sub_return(1, (atomic_t *)&(file_info->ref_counter)) == 0) {
-// 		if (file_info->should_free) {
-// 			printk(DEBUG_HEAD "codec file success close %llx",
-// 				 (u64)file_info);
-// 			kfree(file_info);
-// 			printk(DEBUG_HEAD "codec file free ok");
-// 		}
-// 	}
-// 	return;
-// }
 
 static const struct Express_Dev express_codec_driver = {
 	.device_id = EXPRESS_CODEC_DEVICE_ID,
