@@ -6,6 +6,16 @@
 #ifndef DCODEC_SHARED_H
 #define DCODEC_SHARED_H
 
+#ifndef CHECK
+#define CHECK(e) if (!(e)) LOGE("CHECK(0x%x) failed!", (e));
+#define CHECK_ZERO(e) if (e) LOGE("CHECK_ZERO(0x%x) failed!", (e));
+#define CHECK_EQ(a, b) if ((a) != (b)) LOGE("CHECK_EQ(0x%x, 0x%x) failed!", (a), (b));
+#define CHECK_LT(a, b) if ((a) >= (b)) LOGE("CHECK_LT(0x%x, 0x%x) failed!", (a), (b));
+#define CHECK_LE(a, b) if ((a) > (b)) LOGE("CHECK_LE(0x%x, 0x%x) failed!", (a), (b));
+#define CHECK_GT(a, b) if ((a) <= (b)) LOGE("CHECK_GT(0x%x, 0x%x) failed!", (a), (b));
+#define CHECK_GE(a, b) if ((a) < (b)) LOGE("CHECK_GE(0x%x, 0x%x) failed!", (a), (b));
+#endif
+
 // function ids
 #define DCODEC_FUN_InitComponent 1
 #define DCODEC_FUN_ResetComponent 2
@@ -58,6 +68,8 @@ static const char *DCODEC_ID_MAPPING[] = {
 enum {
     OMX_EventEmptyBufferDone = 0x7F100000,
     OMX_EventFillBufferDone = 0x7F100001,
+    OMX_IndexParamVideoDcodecDefinition = 0x7F100002,
+    OMX_IndexParamAudioDcodecDefinition = 0x7F100003, // reserved
 };
 
 enum BufferType { 
@@ -66,6 +78,13 @@ enum BufferType {
     CODEC_BUFFER_TYPE_INPUT = 0x4,
     CODEC_BUFFER_TYPE_OUTPUT = 0x8,
 };
+
+typedef struct OMX_VIDEO_DCODECDEFINITIONTYPE {
+    uint32_t nPortIndex;
+    uint32_t nFrameWidth;
+    uint32_t nFrameHeight;
+    uint32_t eColorFormat;
+} OMX_VIDEO_DCODECDEFINITIONTYPE;
 
 typedef struct BufferDesc {
     uint32_t type; // buffer type
@@ -114,17 +133,15 @@ typedef struct {
 #define CODEC_MAX_PORT_INDEX CODEC_OUTPUT_PORT_INDEX
 #define CODEC_AUDIO_INPUT_BUFFER_COUNT 4
 #define CODEC_AUDIO_OUTPUT_BUFFER_COUNT 4
-#define CODEC_VIDEO_INPUT_BUFFER_COUNT 8
-#define CODEC_VIDEO_OUTPUT_BUFFER_COUNT 2 // should be larger
 #define CODEC_AUDIO_OUTPUT_BUFFER_SIZE (9216 * 2)
+#define CODEC_VIDEO_INPUT_BUFFER_COUNT 8
+#define CODEC_VIDEO_OUTPUT_BUFFER_COUNT 4
+#define CODEC_VIDEO_OUTPUT_BUFFER_SIZE (3840 * 2160 * 3) // todo: determine / negotiate max buffer size
 
-#ifdef __ANDROID__
-#define LOGE ALOGE
-#define LOGW ALOGW
-#define LOGI ALOGI
-#define LOGD ALOGD
-#define LOGV ALOGV
-#endif
+#define CODEC_DEFAULT_PIXEL_FORMAT_FFMPEG AV_PIX_FMT_RGB24
+#define CODEC_DEFAULT_PIXEL_FORMAT_OMX OMX_COLOR_Format24bitRGB888
+#define CODEC_DEFAULT_PIXEL_FORMAT_GL GL_RGB8
+#define CODEC_DEFAULT_PIXEL_SIZE 3
 
 #ifdef OMX_Core_h
 // also used to determine if the host supports a param
@@ -172,20 +189,20 @@ static uint32_t get_omx_param_size(OMX_INDEXTYPE index) {
         case OMX_IndexParamAudioFFmpeg:
             return sizeof(OMX_AUDIO_PARAM_FFMPEGTYPE);
 
+        case OMX_IndexParamVideoDcodecDefinition:
+            return sizeof(OMX_VIDEO_DCODECDEFINITIONTYPE);
+
         case OMX_IndexParamVideoWmv:
             return sizeof(OMX_VIDEO_PARAM_WMVTYPE);
 
         case OMX_IndexParamVideoRv:
             return sizeof(OMX_VIDEO_PARAM_RVTYPE);
 
-        case OMX_IndexParamVideoPortFormat:
-            return sizeof(OMX_VIDEO_PARAM_PORTFORMATTYPE);
-
         case OMX_IndexParamVideoFFmpeg:
             return sizeof(OMX_VIDEO_PARAM_FFMPEGTYPE);
 
         default: {
-            LOGE("get_omx_param_size unrecognized index 0x%x!", index);
+            LOGD("get_omx_param_size unrecognized index 0x%x!", index);
             return 0;
         }
     }
