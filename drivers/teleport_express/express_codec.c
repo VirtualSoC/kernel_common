@@ -1,5 +1,4 @@
-// #define DEBUG
-
+#include <linux/version.h>
 #include <linux/cdev.h>
 #include <linux/kernel.h>
 #include <linux/device.h>
@@ -80,7 +79,7 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 				   size_t len, loff_t *off)
 {
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
-	if (file_info == NULL) {
+	if (file_info == NULL || file_info->should_exit) {
 		return 0;
 	}
 
@@ -108,6 +107,23 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 		       len, sizeof(CodecCallbackData));
 		return -ENOMEM;
 	}
+	
+	if (dma_buf->host_idx - dma_buf->guest_idx > CODEC_CALLBACK_BUFFER_LEN) {
+		printk(DEBUG_HEAD "dma_buf corrupt! guest idx %d host %d",
+		       dma_buf->guest_idx, dma_buf->host_idx);
+		return -EFAULT;
+	}
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+	if (!access_ok(VERIFY_WRITE, (void __user *)buf, sizeof(CodecCallbackData))) {
+#else
+	if (!access_ok((void __user *)buf, sizeof(CodecCallbackData))) {
+#endif
+		printk(DEBUG_HEAD "cannot access user memory!");
+		return -EPERM;
+	}
+
+	printk("express_codec_read callback guest idx %d host %d", dma_buf->guest_idx, dma_buf->host_idx);
 
 	err = copy_to_user(
 		buf, &dma_buf->data[dma_buf->guest_idx % CODEC_CALLBACK_BUFFER_LEN],
@@ -144,7 +160,6 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 static ssize_t express_codec_write(struct file *filp, const char __user *buf,
 				  size_t len, loff_t *off)
 {
-	printk("express_codec_write called");
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
 	int write_cnt;
 
@@ -171,6 +186,7 @@ static ssize_t express_codec_write(struct file *filp, const char __user *buf,
 static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 				 unsigned long arg)
 {
+	printk("express_codec_ioctl with cmd %d", cmd);
 	int err;
 	Dev_File_Info *file_info = (Dev_File_Info *)filp->private_data;
 	if (file_info == NULL) {
@@ -192,6 +208,7 @@ static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 	switch (cmd) {
 	case IOC_ENABLE_CALLBACK: {
 		if (file_info->dma_buf != NULL) {
+			printk(DEBUG_HEAD "callback already enabled");
 			break;
 		}
 
@@ -273,21 +290,13 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 	// 注意，就算此时ref_counter加1后等于0，也不能认为此时可以释放info，因为可能虚拟中断还没回收完成，得等待中断完全结束后，才能执行释放操作，否则会造成内存越界修改
 	// 这里直接等irq完结后才继续下一步操作，保证不出现问题
 
-	while (atomic_read((atomic_t *)&(info->status_info.irq_is_set)) != 0) {
-		msleep(1);
-		sleep_cnt++;
-		if (sleep_cnt > 1000) {
-			printk(DEBUG_HEAD
-			       " error! irq is keeeping set when release!");
-			break;
-		}
-	}
-
 	if (info->dma_buf != NULL) {
 	release_teleport_DMA_buffer(info->dma_buf,
 							sizeof(CodecDMABuffer),
 							KERNEL_DATA_TYPE);
 	}
+	kfree(info->dma_buf);
+	info->dma_buf = NULL;
 
 	delay_free(info, 10000, KERNEL_DATA_TYPE);
 
