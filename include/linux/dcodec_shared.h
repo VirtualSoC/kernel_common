@@ -55,6 +55,7 @@ static const char *DCODEC_ID_MAPPING[] = {
 #define FUN_HAS_LONG_WAIT(id) (((id) >> 24) & 0x4)
 
 #define SYNC_FUN_ID(id) ((uint64_t)(1L << 24) | id)
+#define HOST_SYNC_FUN_ID(id) ((uint64_t)(1L << 25) | id)
 #define LONG_WAIT_FUN_ID(id) ((uint64_t)(1L << 26) | id)
 
 #define DEVICE_FUN_ID(device_id, id) (((uint64_t)device_id << 32) | id)
@@ -64,6 +65,24 @@ static const char *DCODEC_ID_MAPPING[] = {
 #define IOC_MAGIC 0xE6
 #define IOC_ENABLE_CALLBACK _IOW(IOC_MAGIC, 1, int)
 #define IOC_MAXNR 1
+
+// decoders have one input port and one output port
+#define CODEC_INPUT_PORT_INDEX 0
+#define CODEC_OUTPUT_PORT_INDEX 1
+#define CODEC_MAX_PORT_INDEX CODEC_OUTPUT_PORT_INDEX
+
+#define CODEC_AUDIO_INPUT_BUFFER_COUNT 4
+#define CODEC_AUDIO_OUTPUT_BUFFER_COUNT 4
+#define CODEC_AUDIO_INPUT_BUFFER_SIZE (32 * 1024)
+#define CODEC_AUDIO_OUTPUT_BUFFER_SIZE (32 * 1024)
+#define CODEC_VIDEO_INPUT_BUFFER_COUNT 8
+#define CODEC_VIDEO_OUTPUT_BUFFER_COUNT 4
+#define CODEC_VIDEO_OUTPUT_BUFFER_SIZE (3840 * 2160 * 3) // todo: determine / negotiate max buffer size
+
+#define CODEC_DEFAULT_PIXEL_FORMAT_FFMPEG AV_PIX_FMT_RGB24
+#define CODEC_DEFAULT_PIXEL_FORMAT_OMX OMX_COLOR_Format24bitRGB888
+#define CODEC_DEFAULT_PIXEL_FORMAT_GL GL_RGB8
+#define CODEC_DEFAULT_PIXEL_SIZE 3
 
 enum {
     OMX_EventEmptyBufferDone = 0x7F100000,
@@ -89,8 +108,9 @@ typedef struct OMX_VIDEO_DCODECDEFINITIONTYPE {
 typedef struct BufferDesc {
     uint32_t type; // buffer type
     uint64_t id; // buffer id
+    uint64_t header; // ptr to actual header
 
-    // the following fields are from OMX_BUFFERHEADERTYPE
+    // the following fields are copied from header
     uint32_t nAllocLen;          /**< size of the buffer allocated, in bytes */
     uint32_t nFilledLen;         /**< number of bytes currently in the
                                 buffer */
@@ -125,23 +145,8 @@ typedef struct {
 	int size;
 	int host_idx;
 	int guest_idx;
-	CodecCallbackData data[CODEC_CALLBACK_BUFFER_LEN];
+	CodecCallbackData callbacks[CODEC_CALLBACK_BUFFER_LEN];
 } __attribute__((packed, aligned(4))) CodecDMABuffer;
-
-#define CODEC_INPUT_PORT_INDEX 0
-#define CODEC_OUTPUT_PORT_INDEX 1
-#define CODEC_MAX_PORT_INDEX CODEC_OUTPUT_PORT_INDEX
-#define CODEC_AUDIO_INPUT_BUFFER_COUNT 4
-#define CODEC_AUDIO_OUTPUT_BUFFER_COUNT 4
-#define CODEC_AUDIO_OUTPUT_BUFFER_SIZE (9216 * 2)
-#define CODEC_VIDEO_INPUT_BUFFER_COUNT 8
-#define CODEC_VIDEO_OUTPUT_BUFFER_COUNT 4
-#define CODEC_VIDEO_OUTPUT_BUFFER_SIZE (3840 * 2160 * 3) // todo: determine / negotiate max buffer size
-
-#define CODEC_DEFAULT_PIXEL_FORMAT_FFMPEG AV_PIX_FMT_RGB24
-#define CODEC_DEFAULT_PIXEL_FORMAT_OMX OMX_COLOR_Format24bitRGB888
-#define CODEC_DEFAULT_PIXEL_FORMAT_GL GL_RGB8
-#define CODEC_DEFAULT_PIXEL_SIZE 3
 
 #ifdef OMX_Core_h
 // also used to determine if the host supports a param
