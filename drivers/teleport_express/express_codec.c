@@ -114,6 +114,10 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 		return -EFAULT;
 	}
 
+	CodecCallbackData *callback = &dma_buf->callbacks[dma_buf->guest_idx % CODEC_CALLBACK_BUFFER_LEN];
+
+	printk("express_codec_read callback guest idx %d host %d event 0x%x data1 %d data2 %d data 0x%llx flags 0x%x", dma_buf->guest_idx, dma_buf->host_idx, callback->event, callback->data1, callback->data2, callback->data, callback->flags);
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	if (!access_ok(VERIFY_WRITE, (void __user *)buf, sizeof(CodecCallbackData))) {
 #else
@@ -123,10 +127,8 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 		return -EPERM;
 	}
 
-	printk("express_codec_read callback guest idx %d host %d", dma_buf->guest_idx, dma_buf->host_idx);
-
 	err = copy_to_user(
-		buf, &dma_buf->data[dma_buf->guest_idx % CODEC_CALLBACK_BUFFER_LEN],
+		buf, callback,
 		sizeof(CodecCallbackData));
 	if (err != 0) {
 		pr_err(DEBUG_HEAD
