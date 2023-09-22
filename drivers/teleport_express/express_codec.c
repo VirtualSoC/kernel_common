@@ -107,7 +107,7 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 		       len, sizeof(CodecCallbackData));
 		return -ENOMEM;
 	}
-	
+
 	if (dma_buf->host_idx - dma_buf->guest_idx > CODEC_CALLBACK_BUFFER_LEN) {
 		printk(DEBUG_HEAD "dma_buf corrupt! guest idx %d host %d",
 		       dma_buf->guest_idx, dma_buf->host_idx);
