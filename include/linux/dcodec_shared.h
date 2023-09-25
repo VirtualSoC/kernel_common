@@ -24,7 +24,8 @@
 #define DCODEC_FUN_GetParameter 5
 #define DCODEC_FUN_SetParameter 6
 #define DCODEC_FUN_ProcessThisBuffer 7
-#define DCODEC_FUN_WaitSync 8
+#define DCODEC_FUN_SetSync 8
+#define DCODEC_FUN_WaitSync 9
 #define DCODEC_MAX_FUNID DCODEC_FUN_WaitSync
 
 static const char *DCODEC_ID_MAPPING[] = {
@@ -43,7 +44,7 @@ static const char *DCODEC_ID_MAPPING[] = {
 #define EXPRESS_CODEC_DEVICE_NAME "/dev/express_codec"
 
 #ifndef EXPRESS_CODEC_DEVICE_ID
-#define EXPRESS_CODEC_DEVICE_ID ((uint64_t)12)
+#define EXPRESS_CODEC_DEVICE_ID ((uint64_t)13)
 #endif
 
 #ifndef GET_DEVICE_ID
