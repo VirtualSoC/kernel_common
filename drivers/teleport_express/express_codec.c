@@ -26,7 +26,7 @@ typedef struct {
     CodecDMABuffer *dma_buf;
 } Dev_File_Info;
 
-static int now_opening_num = 0;
+static int next_unique_id = 0;
 
 static int express_device_major;
 static struct cdev express_codec_dev;
@@ -43,8 +43,6 @@ static const struct Express_Dev express_codec_driver;
  */
 static int express_codec_open(struct inode *inode, struct file *filp)
 {
-	printk("express_codec_open called");
-
 	Dev_File_Info *codec_dev_file_info;
 
 	printk(DEBUG_HEAD "file open by %d %d file %llx", current->pid,
@@ -55,13 +53,17 @@ static int express_codec_open(struct inode *inode, struct file *filp)
 	express_status_info_init(&(codec_dev_file_info->status_info),
 				 &express_codec_driver);
 
-	codec_dev_file_info->status_info.unique_id = (u64)filp;
+	int unique_id = atomic_fetch_inc((atomic_t *)&next_unique_id);
+
+	codec_dev_file_info->status_info.unique_id = (u64)unique_id;
 
 	codec_dev_file_info->f_flags = filp->f_flags;
 
 	init_waitqueue_head(&codec_dev_file_info->read_queue);
 
 	filp->private_data = (void *)codec_dev_file_info;
+
+	printk("uid %lld: express_codec_open called", unique_id);
 
 	return nonseekable_open(inode, filp);
 }
@@ -85,7 +87,7 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 
 	CodecDMABuffer *dma_buf = file_info->dma_buf;
 	if (dma_buf == NULL) {
-		pr_err(DEBUG_HEAD "read no dmabuf!");
+		pr_err(DEBUG_HEAD "uid %lld: read no dmabuf!", file_info->status_info.unique_id);
 		return -EFAULT;
 	}
 
@@ -103,27 +105,27 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 	// great, callback is available
 
 	if (len < sizeof(CodecCallbackData)) {
-		pr_err(DEBUG_HEAD "read buffer too small! len %zu required %lu",
+		pr_err(DEBUG_HEAD "uid %lld: read buffer too small! len %zu required %lu", file_info->status_info.unique_id,
 		       len, sizeof(CodecCallbackData));
 		return -ENOMEM;
 	}
 
 	if (dma_buf->host_idx - dma_buf->guest_idx > CODEC_CALLBACK_BUFFER_LEN) {
-		printk(DEBUG_HEAD "dma_buf corrupt! guest idx %d host %d",
+		printk(DEBUG_HEAD "uid %lld: dma_buf corrupt! guest idx %d host %d", file_info->status_info.unique_id,
 		       dma_buf->guest_idx, dma_buf->host_idx);
 		return -EFAULT;
 	}
 
 	CodecCallbackData *callback = &dma_buf->callbacks[dma_buf->guest_idx % CODEC_CALLBACK_BUFFER_LEN];
 
-	printk("express_codec_read callback guest idx %d host %d event 0x%x data1 %d data2 %d data 0x%llx flags 0x%x", dma_buf->guest_idx, dma_buf->host_idx, callback->event, callback->data1, callback->data2, callback->data, callback->flags);
+	printk(DEBUG_HEAD "uid %lld: read callback guest idx %d host %d event 0x%x data1 %d data2 %d data 0x%llx flags 0x%x", file_info->status_info.unique_id, dma_buf->guest_idx, dma_buf->host_idx, callback->event, callback->data1, callback->data2, callback->data, callback->flags);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	if (!access_ok(VERIFY_WRITE, (void __user *)buf, sizeof(CodecCallbackData))) {
 #else
 	if (!access_ok((void __user *)buf, sizeof(CodecCallbackData))) {
 #endif
-		printk(DEBUG_HEAD "cannot access user memory!");
+		printk(DEBUG_HEAD "uid %lld: cannot access user memory!", file_info->status_info.unique_id);
 		return -EPERM;
 	}
 
@@ -174,7 +176,7 @@ static ssize_t express_codec_write(struct file *filp, const char __user *buf,
 	}
 
 	write_cnt =
-		exchange_with_serialize_data((Express_Status_Info *)file_info,
+		exchange_with_serialize_data(&file_info->status_info,
 					     (char *)buf, len, USER_DATA_TYPE,
 					     USER_DATA_TYPE);
 
@@ -188,12 +190,12 @@ static ssize_t express_codec_write(struct file *filp, const char __user *buf,
 static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 				 unsigned long arg)
 {
-	printk("express_codec_ioctl with cmd %d", cmd);
 	int err;
 	Dev_File_Info *file_info = (Dev_File_Info *)filp->private_data;
 	if (file_info == NULL) {
 		return 0;
 	}
+	printk("uid %lld: express_codec_ioctl with cmd %d", file_info->status_info.unique_id, cmd);
 
 	if (_IOC_TYPE(cmd) != IOC_MAGIC) {
 		pr_err("[%s] command type [%c] error!\n", __func__,
@@ -210,7 +212,7 @@ static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 	switch (cmd) {
 	case IOC_ENABLE_CALLBACK: {
 		if (file_info->dma_buf != NULL) {
-			printk(DEBUG_HEAD "callback already enabled");
+			printk(DEBUG_HEAD "uid %lld: callback already enabled", file_info->status_info.unique_id);
 			break;
 		}
 
@@ -218,12 +220,14 @@ static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 
 		file_info->dma_buf->size = sizeof(CodecDMABuffer);
 
+		printk(DEBUG_HEAD "uid %lld: register dma buffer", file_info);
 		register_teleport_DMA_buffer(
 			&(file_info->status_info),
 			(char *)file_info->dma_buf,
 			sizeof(CodecDMABuffer),
 			KERNEL_DATA_TYPE);
 
+		printk(DEBUG_HEAD "uid %lld:  enable interrupt", file_info->status_info.unique_id);
 		atomic_set((atomic_t *)&(file_info->status_info.irq_enable), 1);
 		register_teleport_irq(&(file_info->status_info), NULL);
 
@@ -255,8 +259,6 @@ static long express_codec_compat_ioctl(struct file *filp, unsigned int cmd,
  */
 static int express_codec_release(struct inode *inode, struct file *filp)
 {
-	printk("express_codec_release called");
-
 	int sleep_cnt = 0;
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
 	printk(DEBUG_HEAD "+enter file close %llx %llx", (u64)filp,
@@ -280,12 +282,12 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 	t_buf[1] = 0;
 
 	err = exchange_with_serialize_data(
-		(Express_Status_Info *)&info->status_info, (char *)t_buf, 16,
+		&info->status_info, (char *)t_buf, 16,
 		VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
 
 	wake_up_all(&info->read_queue);
 
-	printk(DEBUG_HEAD "file close by %d %d name %s file %llx",
+	printk(DEBUG_HEAD "uid %lld: file close by %d %d name %s file %llx", info->status_info.unique_id,
 		 current->pid, current->tgid, info->status_info.dev->name,
 		 (u64)filp);
 
@@ -374,8 +376,8 @@ static void express_codec_irq_handle(Express_Status_Info *info, int buf_index,
 
 	file_info = container_of(info, Dev_File_Info, status_info);
 
-	printk(DEBUG_HEAD "irq interrupt buf_index %d file_info %p\n",
-			 buf_index, file_info);
+	printk(DEBUG_HEAD "irq interrupt buf_index %d buf_len %d file_info %p\n",
+			 buf_index, buf_len, file_info);
 
 	wake_up_interruptible(&file_info->read_queue);
 
