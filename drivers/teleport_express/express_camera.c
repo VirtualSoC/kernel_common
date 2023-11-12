@@ -36,12 +36,13 @@
 #define IOC_DEQUEUE_BUFFER _IOW('V', 107, int)
 #define IOC_REQUEST_BUFFER _IOR('V', 108, int)
 
+#define CAMERA_OUTPUT_PIXEL_FORMAT_V4L2 V4L2_PIX_FMT_RGB565
+
 typedef struct CameraProp
 {
 	int camera_id;
     char name[64];
 
-    unsigned int pixel_format;
     union {
 		int width;
 		int min_width;
@@ -66,6 +67,7 @@ typedef struct {
 	struct mutex v4l2_lock;
 	struct vb2_queue vq;
 	int camera_id;
+	int pixel_format;
 	int ready_buf_cnt;
 	Express_Status_Info status_info;
 	CameraProp prop;
@@ -154,7 +156,16 @@ static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned l
 			// atomic_sub(1, (atomic_t *)&(vcam->ready_buf_cnt));
 			return 0;
 		}
-		
+
+		case VIDIOC_REQBUFS: 
+		case VIDIOC_QBUF: 
+		case VIDIOC_DQBUF: 
+		{
+			printk(DEBUG_HEAD
+			       "hooked ioctl VIDIOC_REQBUFS, ignoring.");
+			return 0;
+		}
+
 		default: {
 			return video_ioctl2(file, cmd, arg);
 		}
@@ -186,7 +197,7 @@ static int vcam_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
 		return -EINVAL;
 	}
 
-	f->pixelformat = prop->pixel_format;
+	f->pixelformat = CAMERA_OUTPUT_PIXEL_FORMAT_V4L2;
 
 	return 0;
 }
@@ -253,7 +264,7 @@ static int vcam_g_fmt(struct file *file, void *fh, struct v4l2_format *f)
 	f->fmt.pix.field = V4L2_FIELD_NONE;
 	f->fmt.pix.width = prop->width;
 	f->fmt.pix.height = prop->height;
-	f->fmt.pix.pixelformat = prop->pixel_format;
+	f->fmt.pix.pixelformat = CAMERA_OUTPUT_PIXEL_FORMAT_V4L2;
 	f->fmt.pix.bytesperline = prop->line_stride;
 	f->fmt.pix.sizeimage = prop->line_stride * prop->height;
 
@@ -270,7 +281,7 @@ static int vcam_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
 	CameraProp *prop = &vcam->prop;
 
 	// the error check must be same as vcam_try_fmt
-	if(prop->pixel_format != f->fmt.pix.pixelformat ||
+	if(CAMERA_OUTPUT_PIXEL_FORMAT_V4L2 != f->fmt.pix.pixelformat ||
 		prop->width != f->fmt.pix.width ||
 		prop->height != f->fmt.pix.height )
 	{
@@ -281,7 +292,7 @@ static int vcam_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
 	f->fmt.pix.field = V4L2_FIELD_NONE;
 	f->fmt.pix.width = prop->width;
 	f->fmt.pix.height = prop->height;
-	f->fmt.pix.pixelformat = prop->pixel_format;
+	f->fmt.pix.pixelformat = CAMERA_OUTPUT_PIXEL_FORMAT_V4L2;
 	f->fmt.pix.bytesperline = prop->line_stride;
 	f->fmt.pix.sizeimage = prop->line_stride * prop->height;
 
@@ -297,7 +308,7 @@ static int vcam_try_fmt(struct file *file, void *fh, struct v4l2_format *f)
 	Express_Camera *vcam = (Express_Camera *)video_drvdata(file);
 	CameraProp *prop = &vcam->prop;
 
-	if(prop->pixel_format != f->fmt.pix.pixelformat ||
+	if(CAMERA_OUTPUT_PIXEL_FORMAT_V4L2 != f->fmt.pix.pixelformat ||
 		prop->width != f->fmt.pix.width ||
 		prop->height != f->fmt.pix.height )
 	{
@@ -309,7 +320,7 @@ static int vcam_try_fmt(struct file *file, void *fh, struct v4l2_format *f)
 	f->fmt.pix.field = V4L2_FIELD_NONE;
 	f->fmt.pix.width = prop->width;
 	f->fmt.pix.height = prop->height;
-	f->fmt.pix.pixelformat = prop->pixel_format;
+	f->fmt.pix.pixelformat = CAMERA_OUTPUT_PIXEL_FORMAT_V4L2;
 	f->fmt.pix.bytesperline = prop->line_stride;
 	f->fmt.pix.sizeimage = prop->line_stride * prop->height;
 
@@ -381,14 +392,16 @@ static int vcam_streamon(struct file *file, void *fh, enum v4l2_buf_type type)
 	Express_Camera *vcam = (Express_Camera *)video_drvdata(file);
 	CameraProp *prop = &vcam->prop;
 	int err;
-	u64 t_buf[4];
+	u64 t_buf[6];
 	if(type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
 		return -EINVAL;
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CAMERA_DEVICE_ID,
 				 SYNC_FUN_ID(CAMERA_FUN_START_STREAM));
-	t_buf[1] = 1;
+	t_buf[1] = 2;
 	t_buf[2] = 4;
 	t_buf[3] = (u64) &vcam->camera_id;
+	t_buf[4] = 4;
+	t_buf[5] = (u64) &vcam->pixel_format;
 
 	printk(DEBUG_HEAD "camera %d start stream", vcam->camera_id);
 
@@ -595,8 +608,11 @@ static int register_express_camera(struct device *parent, int camera_id) {
 		printk(DEBUG_HEAD "failed to initialize vb2 queue\n");
 		return -1;
 	}
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	err = video_register_device(&vcam->vdev, VFL_TYPE_GRABBER, -1);
+#else
+	err = video_register_device(&vcam->vdev, VFL_TYPE_VIDEO, -1);
+#endif
 	if (err) {
 		v4l2_device_unregister(&vcam->v4l2_dev);
 		printk(DEBUG_HEAD "failed to register video device\n");
@@ -607,6 +623,7 @@ static int register_express_camera(struct device *parent, int camera_id) {
 				 &express_camera_driver);
 	vcam->status_info.unique_id = (u64)camera_id;
 	vcam->camera_id = camera_id;
+	vcam->pixel_format = CAMERA_OUTPUT_PIXEL_FORMAT_V4L2;
 
 	u64 t_buf[6];
 
