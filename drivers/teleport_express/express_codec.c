@@ -7,6 +7,7 @@
 #include <asm/ioctl.h>
 #include <uapi/asm-generic/ioctl.h>
 #include <asm/compat.h>
+#include <linux/compat.h>
 #include <linux/ioctl.h>
 #include <linux/mm.h>
 #include <linux/poll.h>
@@ -295,7 +296,7 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 	// 这里直接等irq完结后才继续下一步操作，保证不出现问题
 
 	if (info->dma_buf != NULL) {
-	release_teleport_DMA_buffer(info->dma_buf,
+	release_teleport_DMA_buffer((char *)info->dma_buf,
 							sizeof(CodecDMABuffer),
 							KERNEL_DATA_TYPE);
 	}
