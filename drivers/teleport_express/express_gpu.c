@@ -77,6 +77,7 @@ typedef struct {
 #define HBM_USE_CPU_READ (1ULL << 0) /**< CPU read buffer */
 #define HBM_USE_CPU_WRITE (1ULL << 1) /**< CPU write memory */
 #define HBM_USE_HW_RENDER (1ULL << 8)
+#define HBM_USE_HW_TEXTURE (1ULL << 9)
 
 #define FUNID_Terminate_Gbuffer                                                \
 	(DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, SYNC_FUN_ID(1)))
@@ -87,7 +88,7 @@ typedef struct {
 #define FUNID_Gbuffer_Host_To_Guest                                                 \
 	(DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, SYNC_FUN_ID(3)))
 
-#define FUNID_Gbuffer_Guest_To_Host (DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, 4))
+#define FUNID_Gbuffer_Guest_To_Host (DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, SYNC_FUN_ID(4)))
 
 #define FUNID_Sync_Gbuffer                                                     \
 	(DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, HOST_SYNC_FUN_ID(5)))
@@ -309,23 +310,18 @@ static void sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param,
 	u64 t_buf[6];
 	int err = 0;
 
-	// @todo 确认以下逻辑是否与系统内保持一致
-	if (file_info->is_mapped == 0) {
-		if (sync_param == GBUFFER_GUEST_TO_HOST) {
-			return;
-		}
-		if (file_info->is_alloced == 0) {
-			if (sync_param == GBUFFER_HOST_TO_GUEST) {
-				err = create_gbuffer_vmem(file_info,
-							  file_info->virt_size);
-				if (err < 0) {
-					printk(DEBUG_HEAD
-					       "error %d when create_gbuffer_vmem (sync_gbuffer_data)",
-					       err);
-				}
-			} else {
-				return;
+	if (file_info->is_alloced == 0) {
+		if (sync_param == GBUFFER_HOST_TO_GUEST) {
+			err = create_gbuffer_vmem(file_info,
+							file_info->virt_size);
+			if (err < 0) {
+				printk(DEBUG_HEAD
+						"error %d when create_gbuffer_vmem (sync_gbuffer_data)",
+						err);
 			}
+		} else {
+			printk(DEBUG_HEAD "request GBUFFER_GUEST_TO_HOST, but is_alloced == 0");
+			return;
 		}
 	}
 	express_printf("sync_gbuffer_data sync_param %llu", sync_param);
@@ -458,13 +454,13 @@ static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
 			return -ENXIO;
 		}
 		if ((u64)arg == GBUFFER_GUEST_TO_HOST &&
-		    (file_info->gbuffer_info.usage & HBM_USE_CPU_WRITE) == 0) {
+		    ((file_info->gbuffer_info.usage & HBM_USE_CPU_WRITE) == 0 ||
+			 (file_info->gbuffer_info.usage & HBM_USE_HW_TEXTURE) == 0)) {
 			return -EFAULT;
 		}
 		if ((u64)arg == GBUFFER_HOST_TO_GUEST &&
 		    ((file_info->gbuffer_info.usage & HBM_USE_CPU_READ) == 0 ||
-		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) ==
-			     0)) {
+		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) == 0)) {
 			return -EFAULT;
 		}
 		sync_gbuffer_data(file_info, (u64)arg, true);
@@ -536,13 +532,13 @@ static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
 			return -ENXIO;
 		}
 		if ((u64)arg == GBUFFER_GUEST_TO_HOST &&
-		    (file_info->gbuffer_info.usage & HBM_USE_CPU_WRITE) == 0) {
+		    ((file_info->gbuffer_info.usage & HBM_USE_CPU_WRITE) == 0 ||
+			 (file_info->gbuffer_info.usage & HBM_USE_HW_TEXTURE) == 0)) {
 			return -EFAULT;
 		}
 		if ((u64)arg == GBUFFER_HOST_TO_GUEST &&
 		    ((file_info->gbuffer_info.usage & HBM_USE_CPU_READ) == 0 ||
-		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) ==
-			     0)) {
+		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) == 0)) {
 			return -EFAULT;
 		}
 		sync_gbuffer_data(file_info, (u64)arg, false);
