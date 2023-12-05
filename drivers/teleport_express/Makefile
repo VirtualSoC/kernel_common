@@ -27,6 +27,8 @@ obj-m += express_sync.o
 
 obj-m += express_codec.o
 
+obj-m += express_mem.o
+
 KERNELDIR := ***
 
 
