@@ -88,8 +88,10 @@ static uint64_t reset_express_sync_id(struct file *filp)
 
 	uint64_t sync_id = (uint64_t)filp->private_data;
 
+	// mark the previous id as unused
 	RESET_SYNC_ID(static_sync_info.sync_used_flag, sync_id);
 
+	// find the next unused sync id from the array
 	do {
 		sync_id = atomic_add_return(
 			1, (atomic_t *)&static_sync_info.now_guest_sync_id);
@@ -112,6 +114,7 @@ static uint64_t reset_express_sync_id(struct file *filp)
 
 	} while (!SYNC_FLAG_IS_SET(static_sync_info.sync_used_flag, sync_id));
 
+	// reset the sync data asssociated with the id
 	RESET_SYNC_ID(static_sync_info.flag_data.sync_status_id, sync_id);
 
 	filp->private_data = (void *)((uint64_t)sync_id);
