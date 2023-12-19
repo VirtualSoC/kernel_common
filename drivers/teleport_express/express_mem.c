@@ -298,7 +298,7 @@ static void destroy_gbuffer_vmem(Dev_File_Info *info)
 	return;
 }
 
-static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_id)
+static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param)
 {
 	u64 t_buf[6];
 	int err = 0;
@@ -311,6 +311,7 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_
 				printk(DEBUG_HEAD
 						"error %d when create_gbuffer_vmem (sync_gbuffer_data)",
 						err);
+				return -ENOMEM;
 			}
 		} else {
 			printk(DEBUG_HEAD "request GBUFFER_GUEST_TO_HOST, but is_alloced == 0");
@@ -324,7 +325,7 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_
 		return 1;
 	}
 
-	express_printf("sync_gbuffer_data sync_param %llu sync_id %llu", sync_param, sync_id);
+	express_printf("sync_gbuffer_data sync_param %llu", sync_param);
 
 	if (file_info->host_has_data == 0) {
         t_buf[0] = FUNID_Alloc_Gbuffer;
@@ -345,6 +346,7 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_
 			printk(DEBUG_HEAD
 			       "error! sync_gbuffer_data send big data exchange_with_serialize_data return err %d data_size %d",
 			       err, file_info->gbuffer_info.size);
+			return err;
 		}
 
 		file_info->host_has_data = 1;
@@ -359,22 +361,20 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_
 		   sync_param);
 	    return -EINVAL;
     }
-	t_buf[1] = 2;
+	t_buf[1] = 1;
 
 	t_buf[2] = sizeof(Gralloc_Gbuffer_Info);
 	t_buf[3] = (u64) &(file_info->gbuffer_info);
 
-	t_buf[4] = sizeof(sync_id);
-	t_buf[5] = (u64) &sync_id;
-
 	err = exchange_with_serialize_data(
 		(Express_Status_Info *)(NULL),
-		(char *)t_buf, 6 * 8, VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
+		(char *)t_buf, 8 * 4, VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
 
 	if (err < 0) {
 		printk(DEBUG_HEAD
 		       "err! sync_gbuffer_data send info exchange_with_serialize_data return err %d",
 		       err);
+		return err;
 	}
 
 	return 0;
@@ -436,7 +436,7 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) == 0)) {
 			return -EFAULT;
 		}
-		return sync_gbuffer_data(file_info, (u64)arg, 0xffffffff);
+		return sync_gbuffer_data(file_info, (u64)arg);
 	} break;
 	case MEMIOC_FLUSH_TO_GUEST: {
 		if (file_info->gbuffer_id == 0) {
@@ -449,7 +449,7 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) == 0)) {
 			return -EFAULT;
 		}
-		return sync_gbuffer_data(file_info, (u64)GBUFFER_HOST_TO_GUEST, (u64)arg);
+		return sync_gbuffer_data(file_info, (u64)GBUFFER_HOST_TO_GUEST);
 	} break;
 	case MEMIOC_FLUSH_TO_HOST: {
 		if (file_info->gbuffer_id == 0) {
@@ -462,7 +462,7 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 			 (file_info->gbuffer_info.usage & HBM_USE_HW_TEXTURE) == 0)) {
 			return -EFAULT;
 		}
-		return sync_gbuffer_data(file_info, (u64)GBUFFER_GUEST_TO_HOST, (u64)arg);
+		return sync_gbuffer_data(file_info, (u64)GBUFFER_GUEST_TO_HOST);
 	} break;
 	case MEMIOC_PUT_INFO: {
 		if (file_info->gbuffer_id != 0) {
@@ -521,11 +521,9 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 	case MEMIOC_WAIT_SYNC: {
 		u64 sync_id = (u64)arg;
 
-		u64 t_buf[4];
-
 		t_buf[0] = (cmd == MEMIOC_SIGNAL_SYNC) ? FUNID_Mem_Signal_Sync : FUNID_Mem_Wait_Sync;
 		t_buf[1] = 1;
-		t_buf[2] = sizeof(u64);
+		t_buf[2] = sizeof(sync_id);
 		t_buf[3] = (u64) &sync_id;
 
 		ret = exchange_with_serialize_data(NULL, (char *)t_buf, 8 * 4,
@@ -603,8 +601,8 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 		int need_prefetch = 0;
 		simplemap_get(&file_info->loc_map, file_info->write_pid, &need_prefetch);
 		if (need_prefetch) {
-			express_printf(DEBUG_HEAD "gbuffer %llx prefetch with sync %llu\n", file_info->gbuffer_id, (u64)arg);
-			ret = sync_gbuffer_data(file_info, GBUFFER_GUEST_TO_HOST, (u64)arg);
+			express_printf(DEBUG_HEAD "gbuffer %llx prefetch\n", file_info->gbuffer_id);
+			ret = sync_gbuffer_data(file_info, GBUFFER_GUEST_TO_HOST);
 			if (ret == 0) {
 				file_info->has_prefetch = 1;
 				break;
