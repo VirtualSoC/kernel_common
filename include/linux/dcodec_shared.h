@@ -48,8 +48,8 @@ static const char *DCODEC_ID_MAPPING[] = {
 #endif
 
 #ifndef GET_DEVICE_ID
-#define GET_DEVICE_ID(id) ((id) >> 32)
-#define GET_FUN_ID(id) ((id)&0xffffff)
+#define GET_DEVICE_ID(id) ((uint32_t)((id) >> 32))
+#define GET_FUN_ID(id) ((uint32_t)((id)&0xffffff))
 
 #define FUN_NEED_SYNC(id) (((id) >> 24) & 0x1)
 #define FUN_HAS_HOST_SYNC(id) (((id) >> 24) & 0x2)
@@ -166,7 +166,7 @@ typedef struct {
 
 #ifdef OMX_Core_h
 // also used to determine if the host supports a param
-static uint32_t get_omx_param_size(OMX_INDEXTYPE index) {
+static inline uint32_t get_omx_param_size(OMX_INDEXTYPE index) {
     switch ((int)index) {
         case OMX_IndexParamAudioPcm:
             return sizeof(OMX_AUDIO_PARAM_PCMMODETYPE);
