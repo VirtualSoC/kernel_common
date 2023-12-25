@@ -17,48 +17,6 @@
 
 #include <linux/teleport_express.h>
 
-/**
- * Simple fix-sized map implementation.
- * Keys should be non-zero.
-*/
-#define MAX_MAP_ENTRIES 16
-typedef struct SimpleMap {
-	int k[MAX_MAP_ENTRIES];
-	int v[MAX_MAP_ENTRIES];
-};
-
-int simplemap_get(struct SimpleMap *map, int key, int *value) {
-	int i = 0;
-	if (!key) return -EINVAL;
-	for (i = 0; i < MAX_MAP_ENTRIES; i++) {
-		if (map->k[i] == key) {
-			*value = map->v[i];
-			return 0;
-		}
-	}
-	return -ENOENT;
-}
-
-int simplemap_set(struct SimpleMap *map, int key, int value) {
-	int i = 0, next_empty = -1;
-	if (!key) return -EINVAL;
-	for (i = 0; i < MAX_MAP_ENTRIES; i++) {
-		if (map->k[i] == key) {
-			map->v[i] = value;
-			return 0;
-		}
-		if (next_empty == -1 && map->k[i] == 0) {
-			next_empty = i;
-		}
-	}
-	if (next_empty == -1) {
-		return -ENOMEM;
-	}
-	map->k[next_empty] = key;
-	map->v[next_empty] = value;
-	return 0;
-}
-
 typedef struct Gralloc_Gbuffer_Info {
 	uint64_t gbuffer_id;
 	int width;
@@ -85,9 +43,6 @@ typedef struct {
 	u64 gbuffer_id;
 	u8 *virt_addr;
 	struct page **virt_addr_pages;
-	struct SimpleMap loc_map;
-	int write_pid;
-	u8 has_prefetch;
 
 	Gralloc_Gbuffer_Info gbuffer_info;
 } Dev_File_Info;
@@ -100,12 +55,11 @@ typedef struct {
 #define MEMIOC_INVALIDATE _IO(IOC_MAGIC, 4)
 #define MEMIOC_SIGNAL_SYNC _IOR(IOC_MAGIC, 5, int)
 #define MEMIOC_WAIT_SYNC _IOR(IOC_MAGIC, 6, int)
-#define MEMIOC_UPDATE_LOCATION _IOR(IOC_MAGIC, 7, int)
-#define MEMIOC_PREFETCH _IOR(IOC_MAGIC, 8, int)
-#define MEMIOC_FLUSH_TO_GUEST _IOR(IOC_MAGIC, 9, int)
-#define MEMIOC_FLUSH_TO_HOST _IO(IOC_MAGIC, 10)
+#define MEMIOC_FLUSH_TO_GUEST _IO(IOC_MAGIC, 7)
+#define MEMIOC_FLUSH_TO_HOST _IO(IOC_MAGIC, 8)
+#define MEMIOC_UPDATE_LOCATION _IO(IOC_MAGIC, 9)
 
-#define IOC_MAXNR 10
+#define IOC_MAXNR 9
 
 #define GBUFFER_HOST_TO_GUEST (1 << 0)
 #define GBUFFER_GUEST_TO_HOST (1 << 1)
@@ -298,9 +252,10 @@ static void destroy_gbuffer_vmem(Dev_File_Info *info)
 	return;
 }
 
-static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param)
+static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_id)
 {
 	u64 t_buf[6];
+	int t_buf_size = 0;
 	int err = 0;
 
 	if (file_info->is_alloced == 0) {
@@ -317,12 +272,6 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param)
 			printk(DEBUG_HEAD "request GBUFFER_GUEST_TO_HOST, but is_alloced == 0");
 			return -EINVAL;
 		}
-	}
-
-	if (file_info->has_prefetch) {
-		express_printf("sync_gbuffer_data has prefetch, skipping");
-		file_info->has_prefetch = 0;
-		return 1;
 	}
 
 	express_printf("sync_gbuffer_data sync_param %llu", sync_param);
@@ -352,23 +301,29 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param)
 		file_info->host_has_data = 1;
 	}
 
-    if (sync_param == GBUFFER_GUEST_TO_HOST) {
-        t_buf[0] = FUNID_Gbuffer_Guest_To_Host;
-    } else if (sync_param == GBUFFER_HOST_TO_GUEST) {
-	    t_buf[0] = FUNID_Gbuffer_Host_To_Guest;
-    } else {
-	    printk(DEBUG_HEAD "error! sync_gbuffer_data invalid sync_param %d",
-		   sync_param);
-	    return -EINVAL;
-    }
-	t_buf[1] = 1;
+	if (sync_param == GBUFFER_GUEST_TO_HOST) {
+		t_buf[0] = FUNID_Gbuffer_Guest_To_Host;
+		t_buf[1] = 2;
+		t_buf[4] = sizeof(uint64_t);
+		t_buf[5] = (u64) &sync_id;
+		t_buf_size = 8 * 6;
+	} else if (sync_param == GBUFFER_HOST_TO_GUEST) {
+		t_buf[0] = FUNID_Gbuffer_Host_To_Guest;
+		t_buf[1] = 1;
+		t_buf_size = 8 * 4;
+	} else {
+		printk(DEBUG_HEAD
+		       "error! sync_gbuffer_data invalid sync_param %d",
+		       sync_param);
+		return -EINVAL;
+	}
 
 	t_buf[2] = sizeof(Gralloc_Gbuffer_Info);
 	t_buf[3] = (u64) &(file_info->gbuffer_info);
 
 	err = exchange_with_serialize_data(
 		(Express_Status_Info *)(NULL),
-		(char *)t_buf, 8 * 4, VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
+		(char *)t_buf, t_buf_size, VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
 
 	if (err < 0) {
 		printk(DEBUG_HEAD
@@ -419,25 +374,6 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 			return -EFAULT;
 		}
 	} break;
-	case MEMIOC_FLUSH: {
-		if (file_info->gbuffer_id == 0) {
-			return -EPERM;
-		}
-		if (file_info->virt_addr == NULL) {
-			return -ENXIO;
-		}
-		if ((u64)arg == GBUFFER_GUEST_TO_HOST &&
-		    ((file_info->gbuffer_info.usage & HBM_USE_CPU_WRITE) == 0 ||
-			 (file_info->gbuffer_info.usage & HBM_USE_HW_TEXTURE) == 0)) {
-			return -EFAULT;
-		}
-		if ((u64)arg == GBUFFER_HOST_TO_GUEST &&
-		    ((file_info->gbuffer_info.usage & HBM_USE_CPU_READ) == 0 ||
-		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) == 0)) {
-			return -EFAULT;
-		}
-		return sync_gbuffer_data(file_info, (u64)arg);
-	} break;
 	case MEMIOC_FLUSH_TO_GUEST: {
 		if (file_info->gbuffer_id == 0) {
 			return -EPERM;
@@ -449,7 +385,7 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 		     (file_info->gbuffer_info.usage & HBM_USE_HW_RENDER) == 0)) {
 			return -EFAULT;
 		}
-		return sync_gbuffer_data(file_info, (u64)GBUFFER_HOST_TO_GUEST);
+		return sync_gbuffer_data(file_info, (u64)GBUFFER_HOST_TO_GUEST, 0);
 	} break;
 	case MEMIOC_FLUSH_TO_HOST: {
 		if (file_info->gbuffer_id == 0) {
@@ -462,7 +398,7 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 			 (file_info->gbuffer_info.usage & HBM_USE_HW_TEXTURE) == 0)) {
 			return -EFAULT;
 		}
-		return sync_gbuffer_data(file_info, (u64)GBUFFER_GUEST_TO_HOST);
+		return sync_gbuffer_data(file_info, (u64)GBUFFER_GUEST_TO_HOST, (u64)arg);
 	} break;
 	case MEMIOC_PUT_INFO: {
 		if (file_info->gbuffer_id != 0) {
@@ -539,24 +475,7 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 		}
 
 		int usage = (int)arg;
-
-		express_printf(DEBUG_HEAD "gbuffer %llx update location usage %x pid %d\n", file_info->gbuffer_id, usage, task_pid_nr(current));
-		// these two conditions are handled in kernel
-		// since only the guest knows when a CPU access ends
-		if (usage & HBM_USE_CPU_WRITE) {
-			file_info->write_pid = task_pid_nr(current);
-			break;
-		} else if (usage & HBM_USE_HW_TEXTURE) {
-			if (file_info->write_pid) {
-				ret = simplemap_set(&file_info->loc_map, file_info->write_pid, task_pid_nr(current));
-				if (ret)
-					printk(DEBUG_HEAD
-							"gbuffer %llx error %d setting up %d for location tracking!", file_info->gbuffer_id, ret, file_info->write_pid);
-			}
-			file_info->write_pid = 0;
-			break;
-		}
-
+	
 		u64 save_buf[3];
 		save_buf[0] = file_info->gbuffer_id;
 		save_buf[1] = (u64)task_pid_nr(current);
@@ -567,9 +486,12 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 		}
 		else if (usage & HBM_USE_HW_RENDER) {
 			save_buf[2] = 1; /* write */
-			// previous CPU write is invalidated
-			file_info->write_pid = 0;
 		}
+		else {
+			return -EINVAL;
+		}
+
+		express_printf(DEBUG_HEAD "gbuffer %llx update location usage %x pid %d\n", file_info->gbuffer_id, usage, task_pid_nr(current));
 
 		u64 t_buf[4];
 
@@ -584,33 +506,6 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 		if (ret < 0) {
 			return -EFAULT;
 		}
-	} break;
-	case MEMIOC_PREFETCH: {
-		ret = -EAGAIN;
-		if (file_info->gbuffer_id == 0) {
-			file_info->has_prefetch = 0;
-			return -EPERM;
-		}
-
-		if (file_info->write_pid == 0) {
-			express_printf(DEBUG_HEAD "? gbuffer %llx no pid information found for the current CPU write operation", file_info->gbuffer_id);
-			file_info->has_prefetch = 0;
-			return -EPERM;
-		}
-
-		int need_prefetch = 0;
-		simplemap_get(&file_info->loc_map, file_info->write_pid, &need_prefetch);
-		if (need_prefetch) {
-			express_printf(DEBUG_HEAD "gbuffer %llx prefetch\n", file_info->gbuffer_id);
-			ret = sync_gbuffer_data(file_info, GBUFFER_GUEST_TO_HOST);
-			if (ret == 0) {
-				file_info->has_prefetch = 1;
-				break;
-			}
-		}
-		// do nothing by default
-		file_info->has_prefetch = 0;
-		return ret;
 	} break;
 	default:
 		printk(DEBUG_HEAD "ENOTTY cmd %u arg %llx", cmd,
@@ -657,7 +552,6 @@ static int express_mem_release(struct inode *inode, struct file *filp)
 
 	destroy_gbuffer_vmem(info);
 	put_page(vmalloc_to_page(info));
-	idr_destroy(&info->loc_map);
 
 	printk(DEBUG_HEAD
 	       "release gbuffer %llx ptr %llx tid %d pid %d",
