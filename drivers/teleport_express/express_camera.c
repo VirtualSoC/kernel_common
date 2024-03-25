@@ -36,7 +36,9 @@
 #define IOC_DEQUEUE_BUFFER _IOW('V', 107, int)
 #define IOC_REQUEST_BUFFER _IOR('V', 108, int)
 
-#define CAMERA_OUTPUT_PIXEL_FORMAT_V4L2 V4L2_PIX_FMT_RGB565
+#define CAMERA_OUTPUT_PIXEL_FORMAT_V4L2 V4L2_PIX_FMT_ABGR32
+
+int stream_is_on = 0;
 
 typedef struct CameraProp
 {
@@ -122,7 +124,7 @@ static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned l
 
 			__get_user(invoke_id, (u64 __user *)arg);
 			__get_user(len, (u64 __user *)(arg + 8));
-
+			//ztodo:invoke_id用于传到host端并对应操作，总之就是传给host
 			if (GET_DEVICE_ID(invoke_id) != EXPRESS_CAMERA_DEVICE_ID || GET_FUN_ID(invoke_id) > CAMERA_FUN_MAXID)
 			{
 				return -EINVAL;
@@ -143,7 +145,7 @@ static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned l
 			return 0;
 		}
 
-		case IOC_REQUEST_BUFFER: {
+		case IOC_REQUEST_BUFFER: { //查询有几个buffer可以使用，将可用buffer置零并返回查询结果
 			int err, cnt = (int)atomic_xchg((atomic_t *)&(vcam->ready_buf_cnt), 0);
 
 			err = put_user(cnt,(int __user *)arg);
@@ -151,10 +153,13 @@ static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned l
 				return err;
 			return 0;
 		}
-		
-		case IOC_DEQUEUE_BUFFER: {
-			// atomic_sub(1, (atomic_t *)&(vcam->ready_buf_cnt));
-			return 0;
+
+		case IOC_DEQUEUE_BUFFER: { //如果有可用的buffer，dequeue一个buffer然后返回0，否则返回-EAGAIN
+			if (vcam->ready_buf_cnt > 0) {
+				atomic_sub(1, (atomic_t *)&(vcam->ready_buf_cnt));
+				return 0;
+			}
+			return -EAGAIN;
 		}
 
 		case VIDIOC_REQBUFS: 
@@ -391,6 +396,11 @@ static int vcam_streamon(struct file *file, void *fh, enum v4l2_buf_type type)
 {
 	Express_Camera *vcam = (Express_Camera *)video_drvdata(file);
 	CameraProp *prop = &vcam->prop;
+	if(stream_is_on == 0){
+		stream_is_on = 1;
+	}else{
+		return 0;
+	}
 	int err;
 	u64 t_buf[6];
 	if(type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
@@ -418,6 +428,7 @@ static int vcam_streamoff(struct file *file, void *fh, enum v4l2_buf_type type)
 {
 	Express_Camera *vcam = (Express_Camera *)video_drvdata(file);
 	CameraProp *prop = &vcam->prop;
+	stream_is_on = 0;
 	int err;
 	u64 t_buf[4];
 	if(type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
