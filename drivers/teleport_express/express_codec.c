@@ -296,12 +296,33 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 	// 这里直接等irq完结后才继续下一步操作，保证不出现问题
 
 	if (info->dma_buf != NULL) {
-	release_teleport_DMA_buffer((char *)info->dma_buf,
+		release_teleport_DMA_buffer((char *)info->dma_buf,
 							sizeof(CodecDMABuffer),
 							KERNEL_DATA_TYPE);
 	}
 	kfree(info->dma_buf);
 	info->dma_buf = NULL;
+
+	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CODEC_DEVICE_ID,
+					EXPRESS_TERMINATE_FUN_ID);
+	t_buf[1] = 0;
+
+	// 已经修改了exchange_with_serialize_data的逻辑，假如调用是EXPRESS_TERMINATE_FUN_ID，则会彻底等待调用的完全返回，从源头上杜绝了还有调用在路上的可能
+	err = exchange_with_serialize_data((Express_Status_Info *)info,
+						(char *)t_buf, 16,
+						VKERNEL_DATA_TYPE,
+						KERNEL_DATA_TYPE);
+
+	// 使用timer来解决被中断情况下的，info释放问题
+	if (err < 0) {
+		printk(DEBUG_HEAD
+				"terminate with error %d (try free with timer)",
+				err);
+
+		// 被中断的情况下，要等20s
+		delay_free(info, 20000, VKERNEL_DATA_TYPE);
+		return 0;
+	}
 
 	delay_free(info, 10000, KERNEL_DATA_TYPE);
 
