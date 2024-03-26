@@ -17,6 +17,7 @@
 #include <media/v4l2-ioctl.h>
 
 #define DEBUG_HEAD "express_camera "
+// #define STD_DEBUG_LOG
 #include <linux/printk.h>
 #include <linux/teleport_express.h>
 
@@ -124,19 +125,19 @@ static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned l
 
 			__get_user(invoke_id, (u64 __user *)arg);
 			__get_user(len, (u64 __user *)(arg + 8));
-			//ztodo:invoke_id用于传到host端并对应操作，总之就是传给host
+			// invoke_id用于传到host端并对应操作，总之就是传给host
 			if (GET_DEVICE_ID(invoke_id) != EXPRESS_CAMERA_DEVICE_ID || GET_FUN_ID(invoke_id) > CAMERA_FUN_MAXID)
 			{
 				return -EINVAL;
 			}
 
-			printk(DEBUG_HEAD "IOC_QUEUE_BUFFER before write");
+			express_printf(DEBUG_HEAD "IOC_QUEUE_BUFFER before write");
 
 			int err =  exchange_with_serialize_data(
 				(Express_Status_Info *)&vcam->status_info,
 				(char *)arg, (len + 1) * 16, USER_DATA_TYPE, USER_DATA_TYPE);
 
-			printk(DEBUG_HEAD "IOC_QUEUE_BUFFER after write");
+			express_printf(DEBUG_HEAD "IOC_QUEUE_BUFFER after write");
 
 			if (err < 0) {
 				pr_err("exchange_with_serialize_data error:%d\n",err);
@@ -167,7 +168,7 @@ static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned l
 		case VIDIOC_DQBUF: 
 		{
 			printk(DEBUG_HEAD
-			       "hooked ioctl VIDIOC_REQBUFS, ignoring.");
+			       "hooked ioctl %d, ignoring.", cmd);
 			return 0;
 		}
 
@@ -727,7 +728,7 @@ static void express_camera_irq_handle(Express_Status_Info *info, int buf_index,
 		return;
 	}
 	atomic_add(buf_index, (atomic_t *)&(vcam->ready_buf_cnt));
-	// printk("Ready buffer count: %d",atomic_read((atomic_t *)&vcam->ready_buf_cnt));
+	// express_printf("Ready buffer count: %d",atomic_read((atomic_t *)&vcam->ready_buf_cnt));
 	return;
 }
 
