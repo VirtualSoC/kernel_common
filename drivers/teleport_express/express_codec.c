@@ -22,7 +22,6 @@
 typedef struct {
 	Express_Status_Info status_info;
 	wait_queue_head_t read_queue;
-	int should_exit;
 	int f_flags;
     CodecDMABuffer *dma_buf;
 } Dev_File_Info;
@@ -64,7 +63,7 @@ static int express_codec_open(struct inode *inode, struct file *filp)
 
 	filp->private_data = (void *)codec_dev_file_info;
 
-	printk("uid %lld: express_codec_open called", unique_id);
+	printk("uid %d: express_codec_open called", unique_id);
 
 	return nonseekable_open(inode, filp);
 }
@@ -82,23 +81,20 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 				   size_t len, loff_t *off)
 {
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
-	if (file_info == NULL || file_info->should_exit) {
+	CodecDMABuffer *dma_buf = file_info->dma_buf;
+	int err;
+
+	if (file_info == NULL || dma_buf == NULL) {
 		return 0;
 	}
 
-	CodecDMABuffer *dma_buf = file_info->dma_buf;
-	if (dma_buf == NULL) {
-		pr_err(DEBUG_HEAD "uid %lld: read no dmabuf!", file_info->status_info.unique_id);
-		return -EFAULT;
-	}
-
-	int err;
-
 	while (dma_buf->guest_idx >= dma_buf->host_idx) {
+		printk(DEBUG_HEAD "read wait guest_idx %d host_idx %d",
+		       dma_buf->guest_idx, dma_buf->host_idx);
 		// wait until a callback becomes available
 		wait_event_interruptible_timeout(file_info->read_queue,
-				file_info->should_exit || (dma_buf->guest_idx < dma_buf->host_idx), 1);
-		if (file_info->should_exit) {
+				file_info->dma_buf == NULL || (dma_buf->guest_idx < dma_buf->host_idx), 1);
+		if (file_info->dma_buf == NULL) {
 			return 0;
 		}
 	}
@@ -191,7 +187,6 @@ static ssize_t express_codec_write(struct file *filp, const char __user *buf,
 static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 				 unsigned long arg)
 {
-	int err;
 	Dev_File_Info *file_info = (Dev_File_Info *)filp->private_data;
 	if (file_info == NULL) {
 		return 0;
@@ -231,7 +226,28 @@ static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 		printk(DEBUG_HEAD "uid %lld:  enable interrupt", file_info->status_info.unique_id);
 		atomic_set((atomic_t *)&(file_info->status_info.irq_enable), 1);
 		register_teleport_irq(&(file_info->status_info), NULL);
+	} break;
 
+	case IOC_DISABLE_CALLBACK: {
+		if (file_info->dma_buf == NULL) {
+			break;
+		}
+
+		printk(DEBUG_HEAD "uid %lld: unregister dma buffer", file_info);
+
+		atomic_set((atomic_t *)&(file_info->status_info.irq_enable), 0);
+
+		release_teleport_DMA_buffer((char *)file_info->dma_buf,
+							sizeof(CodecDMABuffer),
+							KERNEL_DATA_TYPE);
+
+		// make blocking reads exit
+		void *_buf = file_info->dma_buf;
+		file_info->dma_buf = NULL;
+		wake_up_all(&file_info->read_queue);
+
+		// need to delay, since a blocking read might be in progress
+		delay_free(_buf, 10000, KERNEL_DATA_TYPE);
 	} break;
 
 	default:
@@ -260,7 +276,6 @@ static long express_codec_compat_ioctl(struct file *filp, unsigned int cmd,
  */
 static int express_codec_release(struct inode *inode, struct file *filp)
 {
-	int sleep_cnt = 0;
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
 	printk(DEBUG_HEAD "+enter file close %llx %llx", (u64)filp,
 		 (u64)info);
@@ -273,9 +288,6 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 
 	// 避免文件被关闭两次
 	filp->private_data = NULL;
-	info->should_exit = true;
-
-	atomic_set((atomic_t *)&(info->status_info.irq_enable), 0);
 
 	u64 t_buf[2];
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CODEC_DEVICE_ID,
@@ -286,22 +298,12 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 		&info->status_info, (char *)t_buf, 16,
 		VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
 
-	wake_up_all(&info->read_queue);
-
 	printk(DEBUG_HEAD "uid %lld: file close by %d %d name %s file %llx", info->status_info.unique_id,
 		 current->pid, current->tgid, info->status_info.dev->name,
 		 (u64)filp);
 
 	// 注意，就算此时ref_counter加1后等于0，也不能认为此时可以释放info，因为可能虚拟中断还没回收完成，得等待中断完全结束后，才能执行释放操作，否则会造成内存越界修改
 	// 这里直接等irq完结后才继续下一步操作，保证不出现问题
-
-	if (info->dma_buf != NULL) {
-		release_teleport_DMA_buffer((char *)info->dma_buf,
-							sizeof(CodecDMABuffer),
-							KERNEL_DATA_TYPE);
-	}
-	kfree(info->dma_buf);
-	info->dma_buf = NULL;
 
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CODEC_DEVICE_ID,
 					EXPRESS_TERMINATE_FUN_ID);
@@ -311,7 +313,7 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 	err = exchange_with_serialize_data((Express_Status_Info *)info,
 						(char *)t_buf, 16,
 						VKERNEL_DATA_TYPE,
-						KERNEL_DATA_TYPE);
+						VKERNEL_DATA_TYPE);
 
 	// 使用timer来解决被中断情况下的，info释放问题
 	if (err < 0) {
