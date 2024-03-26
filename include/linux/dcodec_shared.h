@@ -28,18 +28,6 @@
 #define DCODEC_FUN_WaitSync 9
 #define DCODEC_MAX_FUNID DCODEC_FUN_WaitSync
 
-static const char *DCODEC_ID_MAPPING[] = {
-    "Reserved",
-    "InitComponent",
-    "ResetComponent",
-    "DestroyComponent",
-    "SendCommand",
-    "GetParameter",
-    "SetParameter",
-    "ProcessThisBuffer",
-    "SetCallbacks",
-};
-
 // device files
 #define EXPRESS_CODEC_DEVICE_NAME "/dev/express_codec"
 
@@ -65,7 +53,8 @@ static const char *DCODEC_ID_MAPPING[] = {
 // ioctls
 #define IOC_MAGIC 0xE6
 #define IOC_ENABLE_CALLBACK _IOW(IOC_MAGIC, 1, int)
-#define IOC_MAXNR 1
+#define IOC_DISABLE_CALLBACK _IOW(IOC_MAGIC, 2, int)
+#define IOC_MAXNR 2
 
 // decoders have one input port and one output port
 #define CODEC_INPUT_PORT_INDEX 0
