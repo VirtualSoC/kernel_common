@@ -13,7 +13,7 @@
 #include <linux/vmalloc.h>
 
 #define DEBUG_HEAD "express_mem "
-#define STD_DEBUG_LOG
+// #define STD_DEBUG_LOG
 
 #include <linux/teleport_express.h>
 
@@ -91,7 +91,7 @@ static vm_fault_t express_mmap_fault(struct vm_fault *vmf)
 	u64 offset = vmf->pgoff << PAGE_SHIFT;
 
 	if (vmf->pgoff > file_info->page_num) {
-		printk(DEBUG_HEAD
+		express_printf(DEBUG_HEAD
 		       "error offset %d size %u page_num %d gpoff %llu",
 		       offset, file_info->virt_size, file_info->page_num,
 		       (u64)vmf->pgoff);
@@ -116,7 +116,7 @@ static void express_mmap_close(struct vm_area_struct *vma)
 	Dev_File_Info *file_info = vma->vm_private_data;
 
 	file_info->is_mapped = 0;
-	printk(DEBUG_HEAD "gbuffer_id %llx mmap close",
+	express_printf(DEBUG_HEAD "gbuffer_id %llx mmap close",
 	       file_info->gbuffer_id);
 }
 
@@ -327,7 +327,7 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_
 
 	if (err < 0) {
 		printk(DEBUG_HEAD
-		       "err! sync_gbuffer_data send info exchange_with_serialize_data return err %d",
+		       "error! sync_gbuffer_data send info exchange_with_serialize_data return err %d",
 		       err);
 		return err;
 	}
@@ -449,7 +449,7 @@ static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 		}
 		file_info->host_has_data = 1;
 		if (file_info->is_alloced) {
-			printk(DEBUG_HEAD "invalidate gbuffer: release vmalloc");
+			express_printf(DEBUG_HEAD "invalidate gbuffer: release vmalloc");
 			destroy_gbuffer_vmem(file_info);
 		}
 	} break;
