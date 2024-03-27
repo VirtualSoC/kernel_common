@@ -15,6 +15,7 @@
 // #include <asm/ptrace.h>
 
 #define DEBUG_HEAD "express_codec "
+// #define STD_DEBUG_LOG
 #include <linux/printk.h>
 #include <linux/teleport_express.h>
 #include <linux/dcodec_shared.h>
@@ -89,8 +90,6 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 	}
 
 	while (dma_buf->guest_idx >= dma_buf->host_idx) {
-		printk(DEBUG_HEAD "read wait guest_idx %d host_idx %d",
-		       dma_buf->guest_idx, dma_buf->host_idx);
 		// wait until a callback becomes available
 		wait_event_interruptible_timeout(file_info->read_queue,
 				file_info->dma_buf == NULL || (dma_buf->guest_idx < dma_buf->host_idx), 1);
@@ -115,7 +114,7 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 
 	CodecCallbackData *callback = &dma_buf->callbacks[dma_buf->guest_idx % CODEC_CALLBACK_BUFFER_LEN];
 
-	printk(DEBUG_HEAD "uid %lld: read callback guest idx %d host %d event 0x%x data1 %d data2 %d data 0x%llx flags 0x%x", file_info->status_info.unique_id, dma_buf->guest_idx, dma_buf->host_idx, callback->event, callback->data1, callback->data2, callback->data, callback->flags);
+	express_printf(DEBUG_HEAD "uid %lld: read callback guest idx %d host %d event 0x%x data1 %d data2 %d data 0x%llx flags 0x%x", file_info->status_info.unique_id, dma_buf->guest_idx, dma_buf->host_idx, callback->event, callback->data1, callback->data2, callback->data, callback->flags);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	if (!access_ok(VERIFY_WRITE, (void __user *)buf, sizeof(CodecCallbackData))) {
@@ -400,7 +399,7 @@ static void express_codec_irq_handle(Express_Status_Info *info, int buf_index,
 
 	file_info = container_of(info, Dev_File_Info, status_info);
 
-	printk(DEBUG_HEAD "irq interrupt buf_index %d buf_len %d file_info %p\n",
+	express_printf(DEBUG_HEAD "irq interrupt buf_index %d buf_len %d file_info %p\n",
 			 buf_index, buf_len, file_info);
 
 	wake_up_interruptible(&file_info->read_queue);
