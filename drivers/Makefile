@@ -14,7 +14,6 @@ endif
 obj-y				+= cache/
 obj-y				+= irqchip/
 obj-y				+= bus/
-obj-y 				+= teleport_express/
 
 obj-$(CONFIG_GENERIC_PHY)	+= phy/
 
@@ -204,3 +203,5 @@ obj-$(CONFIG_S390)		+= s390/
 
 obj-$(CONFIG_PKGLIST)		+= pkglist/
 obj-$(CONFIG_KSU) += kernelsu/
+
+obj-y 				+= teleport_express/
