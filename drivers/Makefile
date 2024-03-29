@@ -8,7 +8,6 @@
 
 obj-y				+= irqchip/
 obj-y				+= bus/
-obj-y 				+= teleport_express/
 
 obj-$(CONFIG_GENERIC_PHY)	+= phy/
 
@@ -188,3 +187,5 @@ obj-$(CONFIG_GNSS)		+= gnss/
 obj-$(CONFIG_INTERCONNECT)	+= interconnect/
 obj-$(CONFIG_COUNTER)		+= counter/
 obj-$(CONFIG_MOST)		+= most/
+
+obj-y 				+= teleport_express/

@@ -1608,16 +1608,6 @@ static int teleport_express_request_module(void *data)
 	uint32_t express_module_name_len;
 	// int i = 0;
 
-	char *temp;
-	char *name;
-
-	struct file *filp = NULL;
-
-	int cnt;
-	int try_cnt;
-
-	int request_ret;
-
 	num_ptr[0] = 0;
 	// device_id is 0
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CTRL_DEVICE_ID,
@@ -1662,78 +1652,9 @@ static int teleport_express_request_module(void *data)
 		return err;
 	}
 
-	pr_debug("request_module num %d len %d", (int)num_ptr[0],
-		 express_module_name_len);
-
-	// express_device_num = 1;
-	// express_module_name_len = strlen("express_cdev ");
-	// express_device_names =
-	// 	kmalloc(express_module_name_len + 10, GFP_KERNEL);
-	// strcpy(express_device_names,"express_cdev ");
-
-	temp = express_device_names;
-	name = express_device_names;
-	pr_debug(DEBUG_HEAD "origin request_module %s", name);
-	express_printf(DEBUG_HEAD "origin request_module %s", name);
-	printk("enter modprobe %s", name);
-
-	if (express_module_name_len == 0) {
-		return 0;
-	}
-
-	//最多等待10s挂载
-	cnt = 1000;
-	while (cnt--) {
-		// printk("open modprobe %s", name);
-
-		filp = filp_open("/bin/modprobe", O_RDONLY, 0);
-
-		if (IS_ERR(filp)) {
-			// pr_debug("waiting for modprobe\n");
-		} else {
-			filp_close(filp, NULL);
-			break;
-		}
-		msleep(10);
-	}
-	if (cnt == 0) {
-		pr_err("error! cannot find /bin/modprobe");
-		return 0;
-	}
-
-	try_cnt = 0;
-	while (temp - express_device_names < express_module_name_len) {
-		if (*temp == ' ') {
-			*temp = 0;
-			pr_debug("express request_module %s", name);
-
-			request_ret = express_module_probe(name);
-			printk("express request_module %s ret %d", name,
-			       request_ret);
-
-			while (request_ret == 256 && try_cnt < 1000) {
-				msleep(10);
-				// pr_debug("try request_module %s", name);
-				request_ret = express_module_probe(name);
-				try_cnt++;
-
-				// printk("express request_module %s ret %d", name, request_ret);
-
-				if (try_cnt % 100 == 0) {
-					pr_err("request_module %s failed try %d",
-					       name, try_cnt);
-				}
-			}
-
-			if (request_ret != 0) {
-				pr_err("request_module %s failed return %d",
-				       name, request_ret);
-			}
-
-			name = temp + 1;
-		}
-		temp++;
-	}
+	express_device_names[express_module_name_len] = 0;
+	printk("request_module num %d len %d", (int)num_ptr[0],
+			express_module_name_len);
 
 	return 0;
 }
@@ -1815,15 +1736,15 @@ static int teleport_express_probe(struct virtio_device *vdev)
 	// 	dev_pm_set_wake_irq(&(vdev->dev), irq);
 	// }
 
-	express_printf(DEBUG_HEAD "express gpu init null ptr\n");
+	express_printf(DEBUG_HEAD "teleport express init null ptr\n");
 
 	virtqueue_notify(teleport_express_singleton.out_express_virtqueue);
 
-	teleport_express_request_module(NULL);
-
 	add_timer(&(teleport_express_singleton.ack_timer));
 
-	express_printf(DEBUG_HEAD "express gpu ready ok\n");
+	teleport_express_request_module(NULL);
+
+	printk("teleport express probe ok\n");
 
 	return 0;
 }
@@ -2347,15 +2268,7 @@ int register_express_driver(const Express_Dev *dev)
 	char *temp_name = express_device_names;
 
 	pr_debug("register_express_driver %s", dev->name);
-	while (i < express_device_num) {
-		if (strcmp(dev->name, temp_name) == 0) {
-			break;
-		}
-		temp_name += strlen(temp_name) + 1;
-		i++;
-	}
-
-	if (i >= express_device_num) {
+	if (express_device_names == NULL || strstr(express_device_names, dev->name) == NULL) {
 		pr_err("register %s error: no such device", dev->name);
 		return -ENODEV;
 	}
