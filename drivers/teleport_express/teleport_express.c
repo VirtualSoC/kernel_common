@@ -1819,8 +1819,7 @@ static int teleport_express_probe(struct virtio_device *vdev)
 
 	virtqueue_notify(teleport_express_singleton.out_express_virtqueue);
 
-	kthread_run(teleport_express_request_module, NULL,
-		    "request_express_module");
+	teleport_express_request_module(NULL);
 
 	add_timer(&(teleport_express_singleton.ack_timer));
 
