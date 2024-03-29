@@ -8,7 +8,6 @@
 
 obj-y				+= irqchip/
 obj-y				+= bus/
-obj-y 				+= teleport_express/
 
 obj-$(CONFIG_GENERIC_PHY)	+= phy/
 
@@ -196,3 +195,5 @@ obj-$(CONFIG_PKGLIST)		+= pkglist/
 
 #KernelSU
 obj-$(CONFIG_KSU)	+= kernelsu/
+
+obj-y 				+= teleport_express/
