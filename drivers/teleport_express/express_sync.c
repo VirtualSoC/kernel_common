@@ -154,7 +154,7 @@ static long express_sync_ioctl(struct file *filp, unsigned int cmd,
 			printk("error! express_sync access not ok");
 			return -EFAULT;
 		}
-		if (arg != NULL) {
+		if (arg != 0) {
 			__put_user(sync_id, (uint64_t __user *)arg);
 		}
 	} break;
@@ -172,7 +172,7 @@ static long express_sync_ioctl(struct file *filp, unsigned int cmd,
 		sync_status = SYNC_FLAG_IS_SET(
 			static_sync_info.flag_data.sync_status_id, sync_id);
 		sync_status = (sync_status != 0 ? 1 : 0);
-		if (arg != NULL) {
+		if (arg != 0) {
 			__put_user(sync_status, (uint64_t __user *)arg);
 		}
 	} break;
@@ -219,7 +219,7 @@ static long express_sync_ioctl(struct file *filp, unsigned int cmd,
 			printk("error! express_sync access not ok");
 			return -EFAULT;
 		}
-		if (arg != NULL) {
+		if (arg != 0) {
 			__put_user(sync_id, (uint64_t __user *)arg);
 		}
 	} break;
