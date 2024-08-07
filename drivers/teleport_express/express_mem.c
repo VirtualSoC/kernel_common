@@ -313,7 +313,7 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_
 		t_buf_size = 8 * 4;
 	} else {
 		printk(DEBUG_HEAD
-		       "error! sync_gbuffer_data invalid sync_param %d",
+		       "error! sync_gbuffer_data invalid sync_param %llu",
 		       sync_param);
 		return -EINVAL;
 	}
@@ -338,7 +338,7 @@ static int sync_gbuffer_data(Dev_File_Info *file_info, u64 sync_param, u64 sync_
 static long express_mem_ioctl(struct file *filp, unsigned int cmd,
 			      unsigned long arg)
 {
-	int ret, err;
+	int ret;
 	u64 t_buf[4];
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
 
@@ -615,7 +615,11 @@ mmapped_ok:
 
 	info->is_mapped = 1;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
 	vma->vm_flags |= VM_SHARED | VM_DONTEXPAND | VM_DONTDUMP;
+#else
+	vm_flags_set(vma, VM_SHARED | VM_DONTEXPAND | VM_DONTDUMP);
+#endif
 	vma->vm_ops = &express_vm_ops;
 	return 0;
 }
