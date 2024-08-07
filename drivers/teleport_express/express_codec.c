@@ -45,6 +45,7 @@ static const struct Express_Dev express_codec_driver;
 static int express_codec_open(struct inode *inode, struct file *filp)
 {
 	Dev_File_Info *codec_dev_file_info;
+	int unique_id;
 
 	printk(DEBUG_HEAD "file open by %d %d file %llx", current->pid,
 		 current->tgid, (u64)filp);
@@ -54,7 +55,7 @@ static int express_codec_open(struct inode *inode, struct file *filp)
 	express_status_info_init(&(codec_dev_file_info->status_info),
 				 &express_codec_driver);
 
-	int unique_id = atomic_fetch_inc((atomic_t *)&next_unique_id);
+	unique_id = atomic_fetch_inc((atomic_t *)&next_unique_id);
 
 	codec_dev_file_info->status_info.unique_id = (u64)unique_id;
 
@@ -83,6 +84,7 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 {
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
 	CodecDMABuffer *dma_buf = file_info->dma_buf;
+	CodecCallbackData *callback;
 	int err;
 
 	if (file_info == NULL || dma_buf == NULL) {
@@ -112,7 +114,7 @@ static ssize_t express_codec_read(struct file *filp, char __user *buf,
 		return -EFAULT;
 	}
 
-	CodecCallbackData *callback = &dma_buf->callbacks[dma_buf->guest_idx % CODEC_CALLBACK_BUFFER_LEN];
+	callback = &dma_buf->callbacks[dma_buf->guest_idx % CODEC_CALLBACK_BUFFER_LEN];
 
 	express_printf(DEBUG_HEAD "uid %lld: read callback guest idx %d host %d event 0x%x data1 %d data2 %d data 0x%llx flags 0x%x", file_info->status_info.unique_id, dma_buf->guest_idx, dma_buf->host_idx, callback->event, callback->data1, callback->data2, callback->data, callback->flags);
 
@@ -276,10 +278,11 @@ static long express_codec_compat_ioctl(struct file *filp, unsigned int cmd,
 static int express_codec_release(struct inode *inode, struct file *filp)
 {
 	Dev_File_Info *info = (Dev_File_Info *)filp->private_data;
+	u64 t_buf[2];
+	int err = 0;
+
 	printk(DEBUG_HEAD "+enter file close %llx %llx", (u64)filp,
 		 (u64)info);
-
-	int err = 0;
 
 	if (info == NULL) {
 		return -EFAULT;
@@ -288,7 +291,6 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 	// 避免文件被关闭两次
 	filp->private_data = NULL;
 
-	u64 t_buf[2];
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CODEC_DEVICE_ID,
 				 SYNC_FUN_ID(DCODEC_FUN_DestroyComponent));
 	t_buf[1] = 0;
@@ -352,11 +354,11 @@ static struct file_operations fops = {
  */
 static void express_codec_init(struct device *parent)
 {
-	printk("express_codec_init called. module init");
-
 	dev_t my_dev;
 	int major;
 	struct class *cls;
+
+	printk("express_codec_init called. module init");
 
 	//动态申请字符设备主设备号
 	alloc_chrdev_region(&my_dev, 0, 1, "express_codec");

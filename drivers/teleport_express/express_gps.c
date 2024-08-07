@@ -1,3 +1,4 @@
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/slab.h>
@@ -657,8 +658,10 @@ static int express_gps_serial_open(struct tty_struct *tty, struct file *filp)
 
 	static_dev_info.express_gps_filp = filp;
 	static_dev_info.express_gps_tty_port = tty->port;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
 	static_dev_info.express_gps_tty_port->low_latency =
 		true; /* make sure we push data immediately */
+#endif
 	static_dev_info.express_gps_is_open = true;
 
 	schedule_delayed_work(&express_gps_wq, 0);
@@ -692,7 +695,7 @@ static int express_gps_serial_write(struct tty_struct *tty,
 	return count;
 }
 
-static int express_gps_write_room(struct tty_struct *tty)
+static unsigned int express_gps_write_room(struct tty_struct *tty)
 {
 	if (!static_dev_info.express_gps_is_open)
 		return 0;
@@ -793,7 +796,11 @@ static void express_gps_probe(struct device *parent)
 	return;
 
 err:
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
 	put_tty_driver(static_dev_info.express_gps_tty_driver);
+#else
+	tty_driver_kref_put(static_dev_info.express_gps_tty_driver);
+#endif
 	tty_port_destroy(&static_dev_info.gps_port.port);
 	return;
 }
@@ -804,7 +811,11 @@ static void express_gps_remove(void)
 	release_all_teleport_irq(&(static_dev_info.status_info), NULL);
 
 	tty_unregister_driver(static_dev_info.express_gps_tty_driver);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
 	put_tty_driver(static_dev_info.express_gps_tty_driver);
+#else
+	tty_driver_kref_put(static_dev_info.express_gps_tty_driver);
+#endif
 	tty_port_destroy(&static_dev_info.gps_port.port);
 
 	kfree(static_dev_info.dma_data);

@@ -103,6 +103,7 @@ static Dev_File_Info static_dev_info;
 static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	Express_Camera *vcam = (Express_Camera *)video_drvdata(file);
+	int err;
 
 	switch (cmd) {
 		case IOC_GET_CAMERA_ID: {
@@ -133,7 +134,7 @@ static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned l
 
 			express_printf(DEBUG_HEAD "IOC_QUEUE_BUFFER before write");
 
-			int err =  exchange_with_serialize_data(
+			err =  exchange_with_serialize_data(
 				(Express_Status_Info *)&vcam->status_info,
 				(char *)arg, (len + 1) * 16, USER_DATA_TYPE, USER_DATA_TYPE);
 
@@ -192,9 +193,6 @@ static int vcam_querycap(struct file *file, void *priv,
 
 static int vcam_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
 {
-	Express_Camera *vcam = (Express_Camera *)video_drvdata(file);
-	CameraProp *prop = &vcam->prop;
-
 	// TODO : add more format
 	// should be an array of supported formats
 	// But we only support RGB888 now
@@ -396,16 +394,17 @@ static int vcam_g_parm(struct file *file, void *fh, struct v4l2_streamparm *parm
 static int vcam_streamon(struct file *file, void *fh, enum v4l2_buf_type type)
 {
 	Express_Camera *vcam = (Express_Camera *)video_drvdata(file);
-	CameraProp *prop = &vcam->prop;
+	u64 t_buf[6];
+	int err;
+
 	if(stream_is_on == 0){
 		stream_is_on = 1;
-	}else{
+	} else {
 		return 0;
 	}
-	int err;
-	u64 t_buf[6];
-	if(type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+	if (type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
 		return -EINVAL;
+
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CAMERA_DEVICE_ID,
 				 SYNC_FUN_ID(CAMERA_FUN_START_STREAM));
 	t_buf[1] = 2;
@@ -429,11 +428,13 @@ static int vcam_streamoff(struct file *file, void *fh, enum v4l2_buf_type type)
 {
 	Express_Camera *vcam = (Express_Camera *)video_drvdata(file);
 	CameraProp *prop = &vcam->prop;
-	stream_is_on = 0;
 	int err;
 	u64 t_buf[4];
+
 	if(type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
 		return -EINVAL;
+
+	stream_is_on = 0;
 
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CAMERA_DEVICE_ID,
 				 SYNC_FUN_ID(CAMERA_FUN_STOP_STREAM));
@@ -573,7 +574,9 @@ static int unregister_express_camera(int camera_id)
 
 static int register_express_camera(struct device *parent, int camera_id) {
 	Express_Camera *vcam = NULL;
+	u64 t_buf[6];
 	int err;
+
 	vcam = kzalloc(sizeof(Express_Camera), GFP_KERNEL);
 	if (!vcam)
 	{
@@ -637,7 +640,6 @@ static int register_express_camera(struct device *parent, int camera_id) {
 	vcam->camera_id = camera_id;
 	vcam->pixel_format = CAMERA_OUTPUT_PIXEL_FORMAT_V4L2;
 
-	u64 t_buf[6];
 
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CAMERA_DEVICE_ID,
 				SYNC_FUN_ID(CAMERA_FUN_GET_PROP));
@@ -673,6 +675,7 @@ static int register_express_camera(struct device *parent, int camera_id) {
 static void express_camera_probe(struct device *parent)
 {
 	int err, num_cameras, i;
+	u64 t_buf[4];
 	
 	express_status_info_init(&(static_dev_info.status_info),
 				 &express_camera_driver);
@@ -681,7 +684,6 @@ static void express_camera_probe(struct device *parent)
 	// only used to get the number of cameras in probe before any camera is registered
 	static_dev_info.status_info.unique_id = (u64)MAX_CAMERA_NUM;
 
-	u64 t_buf[4];
 	
 	t_buf[0] = DEVICE_FUN_ID(EXPRESS_CAMERA_DEVICE_ID,
 				 SYNC_FUN_ID(CAMERA_FUN_GET_CAMERA_COUNT));
