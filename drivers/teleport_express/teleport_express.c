@@ -1965,7 +1965,7 @@ int register_teleport_DMA_buffer(Express_Status_Info *info, char *buf,
 	err = (int)send_to_host(
 		flag_buf, teleport_express_singleton.in_express_virtqueue);
 	//send_to_host返回错误会自动release flag_buf
-	pr_debug("registe buffer ok");
+	pr_debug("register buffer ok");
 	return err;
 }
 EXPORT_SYMBOL(register_teleport_DMA_buffer);
