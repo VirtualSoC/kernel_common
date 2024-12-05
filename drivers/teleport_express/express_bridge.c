@@ -360,7 +360,7 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 
 		can_copy_len = min(now_data_len, len);
 
-		has_copy_len = min(can_copy_len, (read_data->data_size -
+		has_copy_len = min(can_copy_len, (size_t)(read_data->data_size -
 						  read_data->guest_read_loc));
 
 		// printk(DEBUG_HEAD "now read_loc %d now wirte_loc %d has_copy_len %d can_copy_len %d",
