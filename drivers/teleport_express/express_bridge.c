@@ -162,6 +162,14 @@ static int express_bridge_connect(Dev_File_Info *bridge_dev_file_info,
 
 	bridge_dev_file_info->read_data = kzalloc(
 		read_buf_size_conf + sizeof(Bridge_Read_Data), GFP_KERNEL);
+	
+	if (bridge_dev_file_info->read_data == NULL) {
+		printk("express_bridge_connect fail with -ENOMEM size %d",
+		       read_buf_size_conf + sizeof(Bridge_Read_Data));
+
+		return -ENOMEM;
+	}
+
 	bridge_dev_file_info->read_data->data_size = read_buf_size_conf;
 	bridge_dev_file_info->read_data->connected_id = connect_id;
 	bridge_dev_file_info->accept_data.accept_status = NONE_ACCEPT;

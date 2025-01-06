@@ -168,7 +168,7 @@ static long express_camera_ioctl(struct file *file, unsigned int cmd, unsigned l
 		case VIDIOC_QBUF: 
 		case VIDIOC_DQBUF: 
 		{
-			printk(DEBUG_HEAD
+			express_printf(DEBUG_HEAD
 			       "hooked ioctl %d, ignoring.", cmd);
 			return 0;
 		}
