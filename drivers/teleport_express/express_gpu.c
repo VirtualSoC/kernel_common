@@ -31,8 +31,9 @@ typedef struct {
 
 // 由于内存是按页给用户态程序分配的，所以只要前几个字节访问ok，那后面也是ok的
 #define IOC_GET_DEBUG_SETTING _IOW(IOC_MAGIC, 1, int)
+#define IOC_SET_UNIQUE_ID _IOW(IOC_MAGIC, 2, uint64_t)
 
-#define IOC_MAXNR 1
+#define IOC_MAXNR 2
 
 static int express_device_major;
 static struct cdev express_char_dev;
@@ -60,7 +61,7 @@ static int express_gpu_open(struct inode *inode, struct file *filp)
 	express_status_info_init(&(file_info->status_info),
 				 &express_gpu_driver);
 
-	printk(DEBUG_HEAD "file %llx open by %d %d", (u64)file_info,
+	pr_debug(DEBUG_HEAD "file %llx open by %d %d", (u64)file_info,
 	       current->pid, current->tgid);
 
 	file_info->thread_id = (u64)current->pid;
@@ -151,6 +152,10 @@ static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
 			pr_err("IOC_GET_DEBUG_SETTING error %d", err);
 			return err;
 		}
+	} break;
+	case IOC_SET_UNIQUE_ID: {
+		file_info->unique_id = (u64)arg;
+		file_info->status_info.unique_id = file_info->unique_id;
 	} break;
 	default:
 		printk(DEBUG_HEAD "ENOTTY cmd %u arg %llx", cmd,
@@ -342,8 +347,8 @@ static struct file_operations display_fops = {
 	.open = express_gpu_open,
 	.read = express_gpu_read,
 	.write = express_display_write,
-	// .unlocked_ioctl = express_gpu_ioctl,
-	// .compat_ioctl = express_gpu_compat_ioctl,
+	.unlocked_ioctl = express_gpu_ioctl,
+	.compat_ioctl = express_gpu_compat_ioctl,
 	.llseek = no_llseek,
 	.release = express_gpu_release,
 };
