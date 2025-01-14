@@ -659,8 +659,11 @@ static void express_mem_init(struct device *parent)
 
 	cdev_add(&express_mem_dev, MKDEV(major, 0), 1);
 
-	//下面是替代mknod的操作，在/dev目录下添加一个umem设备
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	cls = class_create("express_mem");
+#else
 	cls = class_create(THIS_MODULE, "express_mem");
+#endif
 
 	express_cls = cls;
 	device_create(cls, 0, MKDEV(major, 0), 0, "express_mem");

@@ -36,10 +36,10 @@ typedef struct {
 #define IOC_MAXNR 2
 
 static int express_device_major;
-static struct cdev express_char_dev;
+static struct cdev express_gpu_dev;
 static struct cdev express_display_dev;
 
-static struct class *teleport_express_cls;
+static struct class *express_gpu_cls;
 static struct class *express_display_cls;
 
 static const struct Express_Dev express_gpu_driver;
@@ -100,7 +100,7 @@ static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
 {
 	// struct page *now_one_page;
 	// int page_num;
-	int ret_num, err;
+	int err;
 	u64 t_buf[4];
 	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
 
@@ -376,52 +376,51 @@ static void express_gpu_init(struct device *parent)
 	express_device_major = major;
 
 	//使用主设备号添加设备，只添加一个次设备
-	cdev_init(&express_char_dev, &gpu_fops);
+	cdev_init(&express_gpu_dev, &gpu_fops);
 
 	cdev_init(&express_display_dev, &display_fops);
 
-	express_char_dev.owner = THIS_MODULE;
+	express_gpu_dev.owner = THIS_MODULE;
 
 	express_display_dev.owner = THIS_MODULE;
 
-	ret1 = cdev_add(&express_char_dev, MKDEV(major, 0), 1);
+	ret1 = cdev_add(&express_gpu_dev, MKDEV(major, 0), 1);
 
 	ret2 = cdev_add(&express_display_dev, MKDEV(major, 1), 1);
 
 	printk(DEBUG_HEAD "cdev_add ret %d %d major %d %d", ret1, ret2, major,
 	       MINOR(my_dev));
 
-	//下面是替代mknod的操作，在/dev目录下添加一个my_gpu设备
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	cls = class_create("express_gpu");
+#else
 	cls = class_create(THIS_MODULE, "express_gpu");
-	// cls->dev_uevent=my_uevent;
-	// cls->devnode=my_devnode;
+#endif
 
-	teleport_express_cls = cls;
+	express_gpu_cls = cls;
 	device_create(cls, 0, MKDEV(major, 0), 0, "express_gpu");
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	cls = class_create("express_display");
+#else
 	cls = class_create(THIS_MODULE, "express_display");
-	// cls->dev_uevent=my_uevent;
-	// cls->devnode=my_devnode;
+#endif
+
 	express_display_cls = cls;
 	device_create(cls, 0, MKDEV(major, 1), 0, "express_display");
-
-	// struct device *ret_device =
-	// printk(DEBUG_HEAD "create express chardev ok %llx\n", (u64)ret_device);
-
-	//express_printf(DEBUG_HEAD"device ready ok\n");
 }
 
 static void express_gpu_remove(void)
 {
 	//remove操作需要移除设备，释放设备号
-	device_destroy(teleport_express_cls, MKDEV(express_device_major, 0));
-	class_destroy(teleport_express_cls);
+	device_destroy(express_gpu_cls, MKDEV(express_device_major, 0));
+	class_destroy(express_gpu_cls);
 	device_destroy(express_display_cls, MKDEV(express_device_major, 1));
 	class_destroy(express_display_cls);
-	cdev_del(&express_char_dev);
+	cdev_del(&express_gpu_dev);
 	cdev_del(&express_display_dev);
 	unregister_chrdev_region(MKDEV(express_device_major, 0), 1);
-	teleport_express_cls = NULL;
+	express_gpu_cls = NULL;
 }
 
 static const struct Express_Dev express_gpu_driver = {
@@ -430,9 +429,6 @@ static const struct Express_Dev express_gpu_driver = {
 	.name = "express_gpu",
 	.probe = express_gpu_init,
 	.remove = express_gpu_remove,
-	// .ack_handle = express_gpu_release_callback,
-	// .irq_handle = NULL,
-
 };
 
 module_express_driver(express_gpu_driver);

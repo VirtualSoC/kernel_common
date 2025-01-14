@@ -8,18 +8,14 @@
  */
 // #define DEBUG
 
-#include <linux/virtio.h>
-// #include "../virtio/virtio_pci_common.h"
-
 #include <linux/version.h>
 
 #include <linux/workqueue.h>
-// #include <linux/delay.h>
-// #include <linux/slab.h>
 
 #include <linux/uaccess.h>
 #include <linux/wait.h>
 #include <linux/mm.h>
+#include <linux/highmem.h>
 
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -27,16 +23,16 @@
 #include <linux/virtio.h>
 #include <linux/virtio_config.h>
 #include <linux/device.h>
-// #include <linux/pci.h>
 
 #include <linux/cdev.h>
 
 #include <linux/time64.h>
 #include <linux/timer.h>
 #include <linux/jiffies.h>
+#include <linux/ktime.h>
+#include <linux/timekeeping.h>
 #include <linux/delay.h>
 #include <linux/kthread.h>
-// #include <linux/timekeeping.h>
 #include <linux/fs.h>
 
 #include <linux/slab.h>
@@ -50,15 +46,6 @@
 #include <linux/security.h>
 
 #include <linux/uio.h>
-
-#include <linux/ktime.h>
-#include <linux/timekeeping.h>
-
-#include <linux/timer.h>
-#include <linux/jiffies.h>
-
-// #include <linux/pm_wakeup.h>
-// #include <linux/pm_wakeirq.h>
 
 #define DEBUG_HEAD "teleport_express "
 
@@ -203,15 +190,44 @@ static struct virtio_device_id id_table[] = {
 	{ 0 },
 };
 
-// static int null_printf(const char *a, ...)
-// {
-// 	return 0;
-// }
-
 static void teleport_express_out_ack_work_fun(struct work_struct *work);
 static void teleport_express_in_ack_work_fun(struct work_struct *work);
 static int out_ack_handle(Teleport_Express_Flag_Buf *flag_buf);
 static int in_ack_handle(Teleport_Express_Flag_Buf *flag_buf);
+
+
+// get_kernel_pages() has been removed in kernel 6.3,
+// so redefine it if it is not available.
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+/*
+ * get_kernel_pages() - pin kernel pages in memory
+ * @kiov:	An array of struct kvec structures
+ * @nr_segs:	number of segments to pin
+ * @write:	pinning for read/write, currently ignored
+ * @pages:	array that receives pointers to the pages pinned.
+ *		Should be at least nr_segs long.
+ *
+ * Returns number of pages pinned. This may be fewer than the number
+ * requested. If nr_pages is 0 or negative, returns 0. If no pages
+ * were pinned, returns -errno. Each page returned must be released
+ * with a put_page() call when it is finished with.
+ */
+int get_kernel_pages(const struct kvec *kiov, int nr_segs, int write,
+		struct page **pages)
+{
+	int seg;
+
+	for (seg = 0; seg < nr_segs; seg++) {
+		if (WARN_ON(kiov[seg].iov_len != PAGE_SIZE))
+			return seg;
+
+		pages[seg] = kmap_to_page(kiov[seg].iov_base);
+		get_page(pages[seg]);
+	}
+
+	return seg;
+}
+#endif
 
 static void *kernel_mem_alloc(u64 size, int *type, int must_alloc)
 {
@@ -1445,14 +1461,6 @@ static void null_ptr_init(void)
 	get_page(null_ptr_page);
 
 	express_printf(DEBUG_HEAD "get kernel pages ok");
-
-	// kiov[0].iov_base = (void *)null_ptr;
-	// kiov[0].iov_len = PAGE_SIZE;
-
-	// if (get_kernel_pages(kiov, 1, 0, &null_ptr_page) != 1) {
-	// 	pr_err(DEBUG_HEAD "get null_ptr kernel page error\n");
-	// 	return;
-	// }
 
 	sg_init_table(sgs, 1);
 

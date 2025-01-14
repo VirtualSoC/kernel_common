@@ -1,5 +1,6 @@
 // #define DEBUG
 
+#include <linux/version.h>
 #include <linux/cdev.h>
 #include <linux/kernel.h>
 #include <linux/device.h>
@@ -18,7 +19,7 @@
 #define DEBUG_HEAD "express_bridge "
 #include <linux/printk.h>
 #include <linux/teleport_express.h>
-// #define pr_debug(fmt,__VA_ARGS__...) printk(KERN_DEBUG pr_fmt(fmt), ## __VA_ARGS__)
+
 typedef struct Bridge_Read_Data {
 	volatile int host_write_loc;
 	volatile int guest_read_loc;
@@ -705,10 +706,11 @@ static void express_bridge_init(struct device *parent)
 	cdev_init(&express_bridge_dev, &fops);
 	cdev_add(&express_bridge_dev, MKDEV(major, 0), 1);
 
-	//下面是替代mknod的操作，在/dev目录下添加一个my_gpu设备
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	cls = class_create("express_bridge");
+#else
 	cls = class_create(THIS_MODULE, "express_bridge");
-	// cls->dev_uevent=my_uevent;
-	// cls->devnode=my_devnode;
+#endif
 
 	express_cls = cls;
 	device_create(cls, 0, MKDEV(major, 0), 0, "express_bridge");

@@ -370,10 +370,11 @@ static void express_codec_init(struct device *parent)
 	cdev_init(&express_codec_dev, &fops);
 	cdev_add(&express_codec_dev, MKDEV(major, 0), 1);
 
-	//下面是替代mknod的操作，在/dev目录下添加一个my_gpu设备
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	cls = class_create("express_codec");
+#else
 	cls = class_create(THIS_MODULE, "express_codec");
-	// cls->dev_uevent=my_uevent;
-	// cls->devnode=my_devnode;
+#endif
 
 	express_cls = cls;
 	device_create(cls, 0, MKDEV(major, 0), 0, "express_codec");

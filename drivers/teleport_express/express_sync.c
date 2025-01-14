@@ -406,7 +406,11 @@ static void alloc_sync_cdev(void)
 	cdev_init(&express_sync_dev, &fops);
 	cdev_add(&express_sync_dev, MKDEV(major, 0), 1);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+	cls = class_create("express_sync");
+#else
 	cls = class_create(THIS_MODULE, "express_sync");
+#endif
 
 	express_cls = cls;
 	device_create(cls, 0, MKDEV(major, 0), 0, "express_sync");

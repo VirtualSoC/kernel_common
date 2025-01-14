@@ -685,8 +685,13 @@ static void express_gps_serial_close(struct tty_struct *tty, struct file *filp)
 	tty_port_close(&static_dev_info.gps_port.port, tty, filp);
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+static ssize_t express_gps_serial_write(struct tty_struct *tty,
+					const unsigned char *buf, size_t count)
+#else
 static int express_gps_serial_write(struct tty_struct *tty,
-				    const unsigned char *buf, int count)
+					const unsigned char *buf, int count)
+#endif
 {
 	if (!static_dev_info.express_gps_is_open)
 		return 0;

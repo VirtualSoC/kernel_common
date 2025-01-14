@@ -136,7 +136,7 @@ static void add_touchscreen_driver(struct device *parent, int id)
 					       sizeof(Touchscreen_Prop),
 					       VKERNEL_DATA_TYPE);
 
-		pr_debug(DEBUG_HEAD "id %lld count %d width %d height %d", 
+		pr_debug(DEBUG_HEAD "id %d count %d width %d height %d", 
 					id,
 					static_prop.count, 
 					static_prop.width,
