@@ -55,15 +55,11 @@ static struct class *express_cls;
 #define IOC_GET_SYNC_ID _IOW(IOC_MAGIC, 1, uint64_t)
 #define IOC_GET_SYNC_STATUS _IOW(IOC_MAGIC, 2, uint64_t)
 // #define IOC_SET_GPU_WAIT _IO(IOC_MAGIC, 2)
-#define IOC_SET_SYNC _IO(IOC_MAGIC, 3)
-#define IOC_WAIT_SYNC _IO(IOC_MAGIC, 4)
+// #define IOC_SET_SYNC _IO(IOC_MAGIC, 3)
+// #define IOC_WAIT_SYNC _IO(IOC_MAGIC, 4)
 #define IOC_RESET_SYNC _IOW(IOC_MAGIC, 5, uint64_t)
 
 #define IOC_MAXNR 5
-
-#define FUNID_Set_Sync_Flag (DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, 6))
-
-#define FUNID_Wait_Sync (DEVICE_FUN_ID(EXPRESS_DISPLAY_DEVICE_ID, 7))
 
 #define SYNC_FLAG_IS_SET(sync_array, sync_id)                                  \
 	((sync_id < MAX_SYNC_NUM * 32 && sync_id >= 0) ?                       \
@@ -174,37 +170,6 @@ static long express_sync_ioctl(struct file *filp, unsigned int cmd,
 		sync_status = (sync_status != 0 ? 1 : 0);
 		if (arg != 0) {
 			__put_user(sync_status, (uint64_t __user *)arg);
-		}
-	} break;
-	case IOC_SET_SYNC: {
-		sync_id = reset_express_sync_id(filp);
-
-		t_buf[0] = FUNID_Set_Sync_Flag;
-		t_buf[1] = 1;
-		t_buf[2] = sizeof(uint64_t);
-		t_buf[3] = (uint64_t)&sync_id;
-
-		err = exchange_with_serialize_data(NULL, (char *)t_buf, 8 * 4,
-						   VKERNEL_DATA_TYPE,
-						   VKERNEL_DATA_TYPE);
-		if (err < 0) {
-			printk(DEBUG_HEAD "IOC_SET_SYNC fail! err %d", err);
-			return err;
-		}
-
-	} break;
-	case IOC_WAIT_SYNC: {
-		t_buf[0] = FUNID_Wait_Sync;
-		t_buf[1] = 1;
-		t_buf[2] = sizeof(uint64_t);
-		t_buf[3] = (uint64_t)&sync_id;
-
-		err = exchange_with_serialize_data(NULL, (char *)t_buf, 8 * 4,
-						   VKERNEL_DATA_TYPE,
-						   VKERNEL_DATA_TYPE);
-		if (err < 0) {
-			printk(DEBUG_HEAD "IOC_WAIT_SYNC fail! err %d", err);
-			return err;
 		}
 	} break;
 	case IOC_RESET_SYNC: {
