@@ -141,7 +141,7 @@ static int express_mem_open(struct inode *inode, struct file *filp)
 	express_status_info_init(&(file_info->status_info),
 				 &express_mem_driver);
 
-	printk(DEBUG_HEAD "file %llx open by %d %d", (u64)file_info,
+	express_printf(DEBUG_HEAD "file %llx open by %d %d", (u64)file_info,
 	       current->pid, current->tgid);
 
 	file_info->thread_id = (u64)current->pid;
@@ -244,7 +244,7 @@ static void destroy_gbuffer_vmem(Dev_File_Info *info)
 		info->virt_addr = NULL;
 	}
 
-	printk(DEBUG_HEAD "gbuffer_id %llx release data size %u",
+	express_printf(DEBUG_HEAD "gbuffer_id %llx release data size %u",
 	       info->gbuffer_id, info->virt_size);
 
 	info->is_alloced = 0;
@@ -562,7 +562,7 @@ static int express_mem_release(struct inode *inode, struct file *filp)
 	// 除非传到host端的异步调用极其费时间，导致延迟超过了10s
 	delay_free(info, 10000, VKERNEL_DATA_TYPE);
 
-	printk(DEBUG_HEAD "release ok %llx", (u64)info);
+	express_printf(DEBUG_HEAD "release ok %llx", (u64)info);
 
 	return err;
 }
