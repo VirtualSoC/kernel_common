@@ -47,7 +47,7 @@ static int express_codec_open(struct inode *inode, struct file *filp)
 	Dev_File_Info *codec_dev_file_info;
 	int unique_id;
 
-	printk(DEBUG_HEAD "file open by %d %d file %llx", current->pid,
+	express_printf(DEBUG_HEAD "file open by %d %d file %llx", current->pid,
 		 current->tgid, (u64)filp);
 
 	codec_dev_file_info = kzalloc(sizeof(Dev_File_Info), GFP_KERNEL);
@@ -65,7 +65,7 @@ static int express_codec_open(struct inode *inode, struct file *filp)
 
 	filp->private_data = (void *)codec_dev_file_info;
 
-	printk("uid %d: express_codec_open called", unique_id);
+	express_printf("uid %d: express_codec_open called", unique_id);
 
 	return nonseekable_open(inode, filp);
 }
@@ -192,7 +192,7 @@ static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 	if (file_info == NULL) {
 		return 0;
 	}
-	printk("uid %lld: express_codec_ioctl with cmd %d", file_info->status_info.unique_id, cmd);
+	express_printf("uid %lld: express_codec_ioctl with cmd %d", file_info->status_info.unique_id, cmd);
 
 	if (_IOC_TYPE(cmd) != IOC_MAGIC) {
 		pr_err("[%s] command type [%c] error!\n", __func__,
@@ -224,7 +224,7 @@ static long express_codec_ioctl(struct file *filp, unsigned int cmd,
 			sizeof(CodecDMABuffer),
 			KERNEL_DATA_TYPE);
 
-		printk(DEBUG_HEAD "uid %lld:  enable interrupt", file_info->status_info.unique_id);
+		express_printf(DEBUG_HEAD "uid %lld:  enable interrupt", file_info->status_info.unique_id);
 		atomic_set((atomic_t *)&(file_info->status_info.irq_enable), 1);
 		register_teleport_irq(&(file_info->status_info), NULL);
 	} break;
@@ -281,7 +281,7 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 	u64 t_buf[2];
 	int err = 0;
 
-	printk(DEBUG_HEAD "+enter file close %llx %llx", (u64)filp,
+	express_printf(DEBUG_HEAD "+enter file close %llx %llx", (u64)filp,
 		 (u64)info);
 
 	if (info == NULL) {
@@ -299,7 +299,7 @@ static int express_codec_release(struct inode *inode, struct file *filp)
 		&info->status_info, (char *)t_buf, 16,
 		VKERNEL_DATA_TYPE, VKERNEL_DATA_TYPE);
 
-	printk(DEBUG_HEAD "uid %lld: file close by %d %d name %s file %llx", info->status_info.unique_id,
+	express_printf(DEBUG_HEAD "uid %lld: file close by %d %d name %s file %llx", info->status_info.unique_id,
 		 current->pid, current->tgid, info->status_info.dev->name,
 		 (u64)filp);
 
