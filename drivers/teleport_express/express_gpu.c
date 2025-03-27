@@ -322,7 +322,7 @@ static int express_gpu_release(struct inode *inode, struct file *filp)
 
 	delay_free(info, 10000, VKERNEL_DATA_TYPE);
 
-	printk(DEBUG_HEAD "release ok %llx", (u64)info);
+	express_printf(DEBUG_HEAD "release ok %llx", (u64)info);
 
 	return err;
 }
@@ -370,7 +370,7 @@ static void express_gpu_init(struct device *parent)
 	//动态申请字符设备主设备号
 	ret1 = alloc_chrdev_region(&my_dev, 0, 2, "express_gpu");
 
-	printk(DEBUG_HEAD "alloc_chrdev_region ret %d", ret1);
+	express_printf(DEBUG_HEAD "alloc_chrdev_region ret %d", ret1);
 
 	major = MAJOR(my_dev);
 	express_device_major = major;
