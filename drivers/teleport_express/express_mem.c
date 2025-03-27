@@ -160,7 +160,7 @@ static int create_gbuffer_vmem(Dev_File_Info *info, u64 map_size)
 	struct page **all_pages = NULL;
 	int err;
 
-	printk(DEBUG_HEAD "gbuffer_id %llx create_gbuffer_vmem %llu",
+	express_printf(DEBUG_HEAD "gbuffer_id %llx create_gbuffer_vmem %llu",
 	       info->gbuffer_id, map_size);
 
 	virt_addr = (u8 *)vmalloc(map_size);
@@ -553,7 +553,7 @@ static int express_mem_release(struct inode *inode, struct file *filp)
 	destroy_gbuffer_vmem(info);
 	put_page(vmalloc_to_page(info));
 
-	printk(DEBUG_HEAD
+	express_printf(DEBUG_HEAD
 	       "release gbuffer %llx ptr %llx tid %d pid %d",
 	       info->gbuffer_id, (u64)info, (int)current->pid, (int)current->tgid);
 
@@ -605,7 +605,7 @@ static int express_mmap(struct file *filp, struct vm_area_struct *vma)
 	}
 
 mmapped_ok:
-	printk(DEBUG_HEAD
+	express_printf(DEBUG_HEAD
 	       "gbuffer_id %llx info %llx tid %d pid %d mm:%p mmap size %llu page_num %d addr %llx start %llx",
 	       info->gbuffer_id, (u64)info, (int)current->pid,
 	       (int)current->tgid, vma->vm_mm, map_size, info->page_num,
