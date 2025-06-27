@@ -13,6 +13,7 @@
 #include <linux/mm.h>
 #include <linux/poll.h>
 #include <linux/delay.h>
+#include <linux/kthread.h>
 #include <asm/atomic.h>
 // #include <asm/ptrace.h>
 
@@ -24,8 +25,9 @@
 #define MAX_SYNC_NUM 512
 
 typedef struct Sync_Flag_Data {
-	volatile uint32_t guest_waitting_cnt;
-	uint32_t sync_status_id[MAX_SYNC_NUM];
+    volatile uint32_t host_event_cnt; // only set by host, used for guest polling
+    volatile uint32_t guest_waits; // only set by guest, used by host to decide irq strategy
+	uint32_t sync_status_id[MAX_SYNC_NUM]; // bitmap, to save DMA space
 } __attribute__((packed, aligned(4))) Sync_Flag_Data;
 
 typedef struct {
@@ -37,6 +39,7 @@ typedef struct {
 
 	int now_guest_sync_id;
 	int avail_sync_num;
+	int now_host_event_cnt;
 
 	uint32_t sync_used_flag[MAX_SYNC_NUM];
 
@@ -49,6 +52,8 @@ static Sync_Dev_Info static_sync_info;
 static int express_device_major;
 static struct cdev express_sync_dev;
 static struct class *express_cls;
+
+static struct task_struct *poll_thread_task = NULL;
 
 #define IOC_MAGIC 0xE6
 
@@ -121,9 +126,7 @@ static uint64_t reset_express_sync_id(struct file *filp)
 static long express_sync_ioctl(struct file *filp, unsigned int cmd,
 			       unsigned long arg)
 {
-	int err;
 	uint64_t sync_status = 0;
-	u64 t_buf[6];
 
 	uint64_t sync_id = (uint64_t)filp->private_data;
 	if (_IOC_TYPE(cmd) != IOC_MAGIC) {
@@ -261,7 +264,7 @@ static ssize_t express_sync_read(struct file *filp, char __user *buf,
 			return -EAGAIN;
 		} else {
 			atomic_add(1, (atomic_t *)&static_sync_info.flag_data
-					      .guest_waitting_cnt);
+					      .guest_waits);
 			while ((wait_ret = wait_event_interruptible_timeout(
 					static_sync_info.event_queue,
 					SYNC_FLAG_IS_SET(
@@ -315,21 +318,9 @@ static unsigned int express_sync_poll(struct file *file, poll_table *wait)
 	    !SYNC_FLAG_IS_SET(static_sync_info.flag_data.sync_status_id,
 			      sync_id)) {
 		atomic_add(1, (atomic_t *)&static_sync_info.flag_data
-				      .guest_waitting_cnt);
-
+				      .guest_waits);
 		poll_wait(file, &static_sync_info.event_queue, wait);
-		pr_debug(DEBUG_HEAD "poll CONNECTED_STATUS %llx", (u64)file);
-
 		mask |= POLLOUT | POLLWRNORM;
-
-		if (SYNC_FLAG_IS_SET(static_sync_info.flag_data.sync_status_id,
-				     sync_id)) {
-			mask |= POLLIN | POLLRDNORM;
-		}
-		// } else if (file_info->status_id == BIND_STATUS) {
-		// 	pr_debug(DEBUG_HEAD "poll BIND_STATUS %llx", (u64)file);
-
-		// 	mask |= POLLIN | POLLRDNORM;
 	} else {
 		mask = POLLIN | POLLRDNORM;
 	}
@@ -392,6 +383,17 @@ static void free_sync_cdev(void)
 	return;
 }
 
+static int poll_thread(void *data) {
+	while (express_cls != NULL) {
+		if (static_sync_info.flag_data.host_event_cnt != static_sync_info.now_host_event_cnt) {
+			static_sync_info.now_host_event_cnt = static_sync_info.flag_data.host_event_cnt;
+			wake_up_interruptible(&static_sync_info.event_queue);
+		}
+		msleep(jiffies_to_msecs(1));
+	}
+	return 0;
+}
+
 static void express_sync_init(struct device *parent)
 {
 	express_status_info_init(&(static_sync_info.status_info),
@@ -414,6 +416,11 @@ static void express_sync_init(struct device *parent)
 	register_teleport_irq(&(static_sync_info.status_info), NULL);
 
 	alloc_sync_cdev();
+
+	poll_thread_task = kthread_run(poll_thread, NULL, "express_sync_poll");
+	if (IS_ERR(poll_thread_task)) {
+		pr_err("failed to create poll thread for express sync");
+	}
 }
 
 static void express_sync_remove(void)
@@ -426,13 +433,15 @@ static void express_sync_remove(void)
 				    sizeof(Sync_Flag_Data), VKERNEL_DATA_TYPE);
 
 	release_all_teleport_irq(&(static_sync_info.status_info), NULL);
+
+	kthread_stop(poll_thread_task);
+	poll_thread_task = NULL;
 }
 
 static void express_sync_irq_handle(Express_Status_Info *info, int buf_index,
 				    int buf_len, void *private_data)
 {
 	wake_up_interruptible(&static_sync_info.event_queue);
-
 	return;
 }
 
@@ -443,7 +452,6 @@ static const struct Express_Dev express_sync_driver = {
 	.probe = express_sync_init,
 	.remove = express_sync_remove,
 	.irq_handle = express_sync_irq_handle,
-
 };
 
 module_express_driver(express_sync_driver);
