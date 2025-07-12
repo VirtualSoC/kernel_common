@@ -45,13 +45,11 @@ typedef struct Touchscreen_Dev_Info {
 
 static Touchscreen_Prop static_prop;
 
-static int next_unique_id = 0;
-
 static const struct Express_Dev express_touchscreen_driver;
 
 static int express_touchscreen_open(struct input_dev *dev)
 {
-	Touchscreen_Dev_Info *dev_info = input_get_drvdata(dev);
+	Touchscreen_Dev_Info *dev_info = (Touchscreen_Dev_Info *)input_get_drvdata(dev);
 
 	if (dev_info->status_info.irq_enable) {
 		pr_err("open touchscreen error : open again! %d",
@@ -75,7 +73,7 @@ static int express_touchscreen_open(struct input_dev *dev)
 
 static void express_touchscreen_close(struct input_dev *dev)
 {
-	Touchscreen_Dev_Info *dev_info = input_get_drvdata(dev);
+	Touchscreen_Dev_Info *dev_info = (Touchscreen_Dev_Info *)input_get_drvdata(dev);
 
 	if (!dev_info->status_info.irq_enable) {
 		pr_err("close touchscreen error : close again!");
@@ -174,10 +172,10 @@ static void add_touchscreen_driver(struct device *parent, int id)
 static void express_touchscreen_init(struct device *parent)
 {
 	// at least one touchscreen
-	add_touchscreen_driver(parent, atomic_fetch_inc((atomic_t *)&next_unique_id));
+	add_touchscreen_driver(parent, 0);
 
 	for (int i = 1; i < static_prop.count; i++) {
-		add_touchscreen_driver(parent, atomic_fetch_inc((atomic_t *)&next_unique_id));
+		add_touchscreen_driver(parent, i);
 	}
 
 	register_teleport_sync();
