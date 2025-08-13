@@ -320,9 +320,9 @@ static int express_gpu_release(struct inode *inode, struct file *filp)
 		}
 	}
 
-	delay_free(info, 10000, VKERNEL_DATA_TYPE);
+	express_printf(DEBUG_HEAD "release ok info %llx thread_id %llx", (u64)info, (u64)info->thread_id);
 
-	express_printf(DEBUG_HEAD "release ok %llx", (u64)info);
+	delay_free(info, 10000, VKERNEL_DATA_TYPE);
 
 	return err;
 }
