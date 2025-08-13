@@ -258,9 +258,6 @@ static ssize_t express_sync_read(struct file *filp, char __user *buf,
 	    !SYNC_FLAG_IS_SET(static_sync_info.flag_data.sync_status_id,
 			      sync_id)) {
 		if (filp->f_flags & O_NONBLOCK) {
-			pr_err("express_sync_read exit EAGAIN id %lld",
-			       sync_id);
-
 			return -EAGAIN;
 		} else {
 			atomic_add(1, (atomic_t *)&static_sync_info.flag_data
