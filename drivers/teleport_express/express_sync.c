@@ -35,7 +35,8 @@ typedef struct {
 
 	wait_queue_head_t event_queue;
 
-	Sync_Flag_Data flag_data;
+	AlignedMemory *flag_data_base;
+	Sync_Flag_Data *flag_data;
 
 	int now_guest_sync_id;
 	int avail_sync_num;
@@ -116,7 +117,7 @@ static uint64_t reset_express_sync_id(struct file *filp)
 	} while (!SYNC_FLAG_IS_SET(static_sync_info.sync_used_flag, sync_id));
 
 	// reset the sync data asssociated with the id
-	RESET_SYNC_ID(static_sync_info.flag_data.sync_status_id, sync_id);
+	RESET_SYNC_ID(static_sync_info.flag_data->sync_status_id, sync_id);
 
 	filp->private_data = (void *)((uint64_t)sync_id);
 
@@ -169,7 +170,7 @@ static long express_sync_ioctl(struct file *filp, unsigned int cmd,
 			return -EFAULT;
 		}
 		sync_status = SYNC_FLAG_IS_SET(
-			static_sync_info.flag_data.sync_status_id, sync_id);
+			static_sync_info.flag_data->sync_status_id, sync_id);
 		sync_status = (sync_status != 0 ? 1 : 0);
 		if (arg != 0) {
 			__put_user(sync_status, (uint64_t __user *)arg);
@@ -252,39 +253,24 @@ static ssize_t express_sync_read(struct file *filp, char __user *buf,
 				 size_t len, loff_t *off)
 {
 	uint64_t sync_id = (uint64_t)filp->private_data;
-	int wait_ret = 0;
+	int ret;
 
 	if (sync_id < MAX_SYNC_NUM * 32 && sync_id >= 0 &&
-	    !SYNC_FLAG_IS_SET(static_sync_info.flag_data.sync_status_id,
+	    !SYNC_FLAG_IS_SET(static_sync_info.flag_data->sync_status_id,
 			      sync_id)) {
 		if (filp->f_flags & O_NONBLOCK) {
 			return -EAGAIN;
 		} else {
-			atomic_add(1, (atomic_t *)&static_sync_info.flag_data
-					      .guest_waits);
-			while ((wait_ret = wait_event_interruptible_timeout(
+			atomic_add(1, (atomic_t *)&static_sync_info.flag_data->guest_waits);
+	            ret = wait_event_interruptible(
 					static_sync_info.event_queue,
-					SYNC_FLAG_IS_SET(
-						static_sync_info.flag_data
-							.sync_status_id,
-						sync_id),
-					1)) == 0)
-				;
-			// printk(DEBUG_HEAD
-			//        "waiting for sync_id %llu sync %d ret %d",
-			//        sync_id,
-			//        (int)SYNC_FLAG_IS_SET(
-			// 	       static_sync_info.flag_data.sync_status_id,
-			// 	       sync_id),
-			//        ret);
+					SYNC_FLAG_IS_SET(static_sync_info.flag_data->sync_status_id, sync_id));
+			if (ret) {
+				return ret; // -ERESTARTSYS on signal
+			}
 		}
 
-		if (!SYNC_FLAG_IS_SET(static_sync_info.flag_data.sync_status_id,
-				      sync_id)) {
-			return -EINTR;
-		} else {
-			return 0;
-		}
+		return 0;
 	} else {
 		return 0;
 	}
@@ -312,10 +298,9 @@ static unsigned int express_sync_poll(struct file *file, poll_table *wait)
 	uint64_t sync_id = (uint64_t)(file->private_data);
 
 	if (sync_id < MAX_SYNC_NUM * 32 && sync_id >= 0 &&
-	    !SYNC_FLAG_IS_SET(static_sync_info.flag_data.sync_status_id,
+	    !SYNC_FLAG_IS_SET(static_sync_info.flag_data->sync_status_id,
 			      sync_id)) {
-		atomic_add(1, (atomic_t *)&static_sync_info.flag_data
-				      .guest_waits);
+		atomic_add(1, (atomic_t *)&static_sync_info.flag_data->guest_waits);
 		poll_wait(file, &static_sync_info.event_queue, wait);
 		mask |= POLLOUT | POLLWRNORM;
 	} else {
@@ -380,14 +365,22 @@ static void free_sync_cdev(void)
 	return;
 }
 
-static int poll_thread(void *data) {
-	while (express_cls != NULL) {
-		if (static_sync_info.flag_data.host_event_cnt != static_sync_info.now_host_event_cnt) {
-			static_sync_info.now_host_event_cnt = static_sync_info.flag_data.host_event_cnt;
+static int poll_thread(void *data)
+{
+	set_current_state(TASK_INTERRUPTIBLE);
+	while (!kthread_should_stop()) {
+		if (static_sync_info.flag_data->host_event_cnt !=
+			static_sync_info.now_host_event_cnt) {
+			static_sync_info.now_host_event_cnt =
+				static_sync_info.flag_data->host_event_cnt;
 			wake_up_interruptible(&static_sync_info.event_queue);
 		}
-		msleep(jiffies_to_msecs(1));
+
+		/* Sleep for ~1ms (lower latency than msleep(jiffies_to_msecs(1)) on low HZ) */
+		usleep_range(500, 1500);
+		set_current_state(TASK_INTERRUPTIBLE);
 	}
+	__set_current_state(TASK_RUNNING);
 	return 0;
 }
 
@@ -396,11 +389,17 @@ static void express_sync_init(struct device *parent)
 	express_status_info_init(&(static_sync_info.status_info),
 				 &express_sync_driver);
 
-	memset(&static_sync_info.flag_data, 0, sizeof(Sync_Flag_Data));
+	static_sync_info.flag_data_base = kzalloc_pagealigned(sizeof(Sync_Flag_Data));
+	if (static_sync_info.flag_data_base == NULL) {
+		pr_err("kzalloc_pagealigned for flag_data_base failed\n");
+		return;
+	}
+
+	static_sync_info.flag_data = (Sync_Flag_Data *)static_sync_info.flag_data_base->aligned;
 
 	register_teleport_DMA_buffer(&(static_sync_info.status_info),
-				     (char *)&static_sync_info.flag_data,
-				     sizeof(Sync_Flag_Data), VKERNEL_DATA_TYPE);
+					 (char *)static_sync_info.flag_data,
+					 sizeof(Sync_Flag_Data), KERNEL_DATA_TYPE);
 
 	static_sync_info.avail_sync_num = MAX_SYNC_NUM * 32;
 	static_sync_info.now_guest_sync_id = 0;
@@ -422,17 +421,22 @@ static void express_sync_init(struct device *parent)
 
 static void express_sync_remove(void)
 {
+
+	kthread_stop(poll_thread_task);
+	poll_thread_task = NULL;
+
 	free_sync_cdev();
 
 	static_sync_info.status_info.irq_enable = false;
 
-	release_teleport_DMA_buffer((char *)&static_sync_info.flag_data,
-				    sizeof(Sync_Flag_Data), VKERNEL_DATA_TYPE);
+	release_teleport_DMA_buffer((char *)static_sync_info.flag_data,
+					sizeof(Sync_Flag_Data), KERNEL_DATA_TYPE);
 
 	release_all_teleport_irq(&(static_sync_info.status_info), NULL);
 
-	kthread_stop(poll_thread_task);
-	poll_thread_task = NULL;
+	kfree(static_sync_info.flag_data_base);
+	static_sync_info.flag_data_base = NULL;
+	static_sync_info.flag_data = NULL;
 }
 
 static void express_sync_irq_handle(Express_Status_Info *info, int buf_index,

@@ -61,7 +61,7 @@ static int read_buf_size_conf = 1024 * 1025;
 
 static const struct Express_Dev express_bridge_driver;
 
-#define HAS_COMMING_DATA(read_data)                                            \
+#define HAS_COMING_DATA(read_data)                                            \
 	((read_data)->guest_read_loc != (read_data)->host_write_loc)
 
 #define GET_READ_DATA_LEN(read_data)                                           \
@@ -334,7 +334,7 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 		// printk(DEBUG_HEAD "before read_loc %d now wirte_loc %d",
 		//        read_data->guest_read_loc, read_data->host_write_loc);
 
-		if (!HAS_COMMING_DATA(read_data)) {
+		if (!HAS_COMING_DATA(read_data)) {
 			if (file_info->f_flags & O_NONBLOCK) {
 				pr_err(DEBUG_HEAD
 				       "express_bridge_read exit EAGAIN %llx",
@@ -344,7 +344,7 @@ static ssize_t express_bridge_read(struct file *filp, char __user *buf,
 			} else {
 				wait_event_interruptible(
 					file_info->read_queue,
-					HAS_COMMING_DATA(read_data) ||
+					HAS_COMING_DATA(read_data) ||
 						file_info->status_id !=
 							CONNECTED_STATUS);
 			}
@@ -547,7 +547,7 @@ static unsigned int express_bridge_poll(struct file *file, poll_table *wait)
 		mask |= POLLOUT | POLLWRNORM;
 
 		if (file_info->read_data != NULL &&
-		    HAS_COMMING_DATA(file_info->read_data))
+		    HAS_COMING_DATA(file_info->read_data))
 			mask |= POLLIN | POLLRDNORM;
 
 		if (file_info->accept_data.accept_status == GET_ACCEPT) {

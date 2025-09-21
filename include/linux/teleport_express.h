@@ -9,33 +9,6 @@
 #include <linux/module.h>
 #include <linux/kmod.h>
 
-// typedef struct {
-// 	u64 device_id;
-// 	u64 thread_id;
-// 	u64 unique_id;
-
-// 	u32 is_close;
-// 	u32 ref_counter;
-
-// 	int cpy_loc;
-// 	u64 cpy_size[5];
-// 	u64 cpy_time[5];
-// 	u64 cpy_size_all;
-// 	u64 cpy_time_all;
-// 	u64 mem_avg_speed;
-
-// 	int host_cpy_loc;
-// 	u64 host_cpy_size[5];
-// 	u64 host_cpy_time[5];
-// 	u64 host_cpy_size_all;
-// 	u64 host_cpy_time_all;
-// 	u64 host_mem_avg_speed;
-
-// 	// volatile int32_t should_sync;
-// 	// //下面这几个参数都是用于计算时延的
-
-// } Express_Dev;
-
 #define USER_DATA_TYPE 0
 #define CACHE_DATA_TYPE 1
 
@@ -161,6 +134,12 @@ typedef struct Express_Status_Info {
 
 } Express_Status_Info;
 
+typedef struct {
+  void *aligned;
+} AlignedMemory;
+
+AlignedMemory * kzalloc_pagealigned(size_t size);
+
 int64_t exchange_with_serialize_data(Express_Status_Info *info, char *buf,
 				     size_t len, int data_type, int ptr_mem_type);
 
@@ -191,16 +170,6 @@ int pin_mem_data_page(char *buf, size_t len, int data_type);
 int ensure_data_in_page(char *buf, size_t len, int data_type);
 
 int get_data_pages(char *buf, size_t len, int data_type, struct page **pages, int page_num);
-
-// int64_t send_to_host_with_user_data(Express_Dev *dev, char __user *buf, size_t len);
-
-// int64_t send_to_host_with_kernel_data(Express_Dev *dev, char *buf, size_t len);
-
-// int64_t recv_from_host_with_user_data(Express_Dev *dev, char __user *buf, size_t len);
-
-// int64_t recv_from_host_with_kernel_data(Express_Dev *dev, char *buf, size_t len);
-
-// int64_t prepare_for_waitting_data(Express_Dev *dev, char *buf, size_t len);
 
 int register_express_driver(const struct Express_Dev *drv);
 void unregister_express_driver(const struct Express_Dev *drv);

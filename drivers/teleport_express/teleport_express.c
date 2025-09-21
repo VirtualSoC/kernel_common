@@ -120,13 +120,12 @@ typedef struct {
 	u64 thread_id;
 	u64 process_id;
 	u64 unique_id;
+	u64 user_id;
 
 	//这个touch不要注释掉，它的作用很重要
 	//由于flag的使用，使得中断和内核函数返回谁先谁后不确定，因此使用touch作为原子量来确定中断和内核函数返回谁先谁后
 	//第一个会设置touch为1，但不会释放flag_buf，第二个发现touch为1就会释放flag_buf，防止出现先内核函数返回并释放了flag_buf，然后中断到达设置已经被释放了的flag_buf->flag的情况出现
 	int touch;
-
-	// int is_send;
 
 	int need_sync;
 
@@ -148,11 +147,6 @@ typedef struct {
 
 	Para_Data para_data[MAX_PARA_NUM];
 
-	// //这四个参数都是用于资源释放的，pages用于put_page操作，para_buf是用于保存存储在内核中的用户数据，在ack收到后需要free
-	// int head_page_num;
-	// void **pages;
-	// u64 *para_buf;
-	// u64 para_buf_len;
 } Teleport_Express_Flag_Buf;
 
 static Teleport_Express teleport_express_singleton;
@@ -221,7 +215,8 @@ int get_kernel_pages(const struct kvec *kiov, int nr_segs, int write,
 		if (WARN_ON(kiov[seg].iov_len != PAGE_SIZE))
 			return seg;
 
-		pages[seg] = kmap_to_page(kiov[seg].iov_base);
+		/* For kmalloc/slab/lowmem addresses, use virt_to_page. */
+		pages[seg] = virt_to_page(kiov[seg].iov_base);
 		get_page(pages[seg]);
 	}
 
@@ -320,6 +315,31 @@ int ensure_data_in_page(char *buf, size_t len, int data_type)
 }
 EXPORT_SYMBOL(ensure_data_in_page);
 
+/*
+ * Allocate zeroed memory with a page-aligned data pointer.
+ * The returned AlignedMemory* owns a single kmalloc block that contains
+ * the descriptor followed by the usable buffer, aligned up to PAGE_SIZE.
+ * Caller must kfree() the returned AlignedMemory* when done.
+ */
+AlignedMemory *kzalloc_pagealigned(size_t size)
+{
+	size_t total;
+	void *raw;
+	AlignedMemory *am;
+	void *buf;
+
+	/* Make room for descriptor + padding to reach a page boundary. */
+	total = sizeof(AlignedMemory) + size + (PAGE_SIZE - 1);
+	raw = kzalloc(total, GFP_KERNEL);
+	if (!raw)
+		return NULL;
+
+	am = (AlignedMemory *)raw;
+	buf = (void *)ALIGN((unsigned long)(am + 1), PAGE_SIZE);
+	am->aligned = buf;
+	return am;
+}
+
 /**
  * @brief 将用户态的数据对应的内存页表号提取出来存放到pages中，同时利用这些page生成scatterlist数组然后返回
  * 
@@ -341,17 +361,10 @@ static struct scatterlist *add_buf_to_sgs(u64 buf, size_t buf_len,
 	struct kvec *kiov;
 	u64 t_buf;
 	struct scatterlist *sgs;
-	struct scatterlist *t_sgs;
-
-	dma_addr_t page_pre_addr = 0;
-	dma_addr_t page_now_addr = 0;
-	int real_sg_num = 0;
 
 	int get_page_num;
 	unsigned int remain_buf_len = buf_len;
-	unsigned int page_data_len = PAGE_SIZE - offset_in_page(buf);
-	page_data_len =
-		remain_buf_len < page_data_len ? remain_buf_len : page_data_len;
+	unsigned int first_off = offset_in_page(buf);
 
 	//将内存数据放到sgs中，其中在连续区块上的数据会放到同一个sg中。同时会pin住这些区块的内存防止交换或者发生其他事情使得内存不可用
 
@@ -408,41 +421,25 @@ static struct scatterlist *add_buf_to_sgs(u64 buf, size_t buf_len,
 	}
 
 	sgs = kernel_mem_alloc(page_num * sizeof(struct scatterlist),
-			       sg_mem_type, 1);
+				   sg_mem_type, 1);
 
 	if (sgs == NULL) {
 		return NULL;
 	}
 	sg_init_table(sgs, page_num);
 
-	t_sgs = sgs - 1;
-
-	//只有第一个sg（也就是地址在那个page）需要设置offset，后面的都从0开始
-	sgs->offset = offset_in_page(buf);
+	/* Build one SG entry per page using sg_set_page. */
 	for (i = 0; i < page_num; i++) {
-		page_now_addr = page_to_phys(pages[i]);
-		if (page_pre_addr + PAGE_SIZE != page_now_addr) {
-			//内存区块物理上不连续，再添加到一个新的sg中
-			real_sg_num++;
-			t_sgs++;
-			t_sgs->page_link = (u64)pages[i];
-			// set_page_dirty(pages[i]);
-			// & SG_CHAIN
-		}
-		//有可能会添加多个，长度超过一个页面
-		t_sgs->length += page_data_len;
-
-		//之后一个页上的数据大小要么等于页面大小，要么等于剩下的数据大小
-		remain_buf_len -= page_data_len;
-		page_data_len =
-			remain_buf_len < PAGE_SIZE ? remain_buf_len : PAGE_SIZE;
-		page_pre_addr = page_now_addr;
+		unsigned int off = (i == 0) ? first_off : 0;
+		unsigned int max_len = PAGE_SIZE - off;
+		unsigned int len_i = (remain_buf_len < max_len) ? remain_buf_len : max_len;
+		sg_set_page(&sgs[i], pages[i], len_i, off);
+		remain_buf_len -= len_i;
 	}
 
-	//page_num不一定等于sg的数目
-	//最后一个sg显示标记下为最后一个sg
-	sg_mark_end(t_sgs);
-	*sg_num = real_sg_num;
+	/* Mark the last element. */
+	sg_mark_end(&sgs[page_num - 1]);
+	*sg_num = page_num;
 	return sgs;
 }
 
@@ -891,6 +888,7 @@ Teleport_Express_Flag_Buf *alloc_flag_buf(Express_Status_Info *info)
 	} else {
 		flag_buf->unique_id = flag_buf->thread_id;
 	}
+	flag_buf->user_id = (u64)current_euid().val;
 
 	flag_buf->para_data[0].data = flag_buf;
 	flag_buf->para_data[0].data_len = sizeof(Teleport_Express_Flag_Buf);
@@ -1464,9 +1462,8 @@ static void null_ptr_init(void)
 
 	sg_init_table(sgs, 1);
 
-	sgs->page_link = (u64)null_ptr_page;
-	sgs->length = 4;
-	sgs->offset = offset_in_page(null_ptr);
+	/* Build SG with helper to avoid touching internals. */
+	sg_set_page(&sgs[0], null_ptr_page, 4, offset_in_page(null_ptr));
 
 	// //标记下为最后一个sg
 	sg_mark_end(sgs);
@@ -1820,8 +1817,9 @@ int get_teleport_input_device_prop(Express_Status_Info *info, char *prop_buf,
 }
 EXPORT_SYMBOL(get_teleport_input_device_prop);
 
-int get_data_pages(char *buf, size_t len, int data_type, struct page **pages,
-		   int page_num)
+static int get_data_pages_internal(char *buf, size_t len, int data_type,
+				   struct page **pages, int page_num,
+				   bool writable)
 {
 	int i;
 	int err = 0;
@@ -1862,7 +1860,7 @@ int get_data_pages(char *buf, size_t len, int data_type, struct page **pages,
 				sizeof(struct kvec) * page_num);
 	} else if (data_type == USER_DATA_TYPE) {
 		int get_page_num = get_user_pages_fast(((u64)buf) & PAGE_MASK,
-						       page_num, false, pages);
+						   page_num, writable, pages);
 		if (get_page_num != page_num) {
 			express_printf(DEBUG_HEAD
 				       "get user page error %d %d %llu\n",
@@ -1872,6 +1870,12 @@ int get_data_pages(char *buf, size_t len, int data_type, struct page **pages,
 	}
 
 	return err;
+}
+
+int get_data_pages(char *buf, size_t len, int data_type, struct page **pages,
+		   int page_num)
+{
+	return get_data_pages_internal(buf, len, data_type, pages, page_num, false);
 }
 EXPORT_SYMBOL(get_data_pages);
 
@@ -1886,13 +1890,32 @@ int pin_mem_data_page(char *buf, size_t len, int data_type)
 	struct page **pages = kernel_mem_alloc(page_num * sizeof(struct page *),
 					       &page_type, 1);
 
-	err = get_data_pages(buf, len, data_type, pages, page_num);
+	err = get_data_pages_internal(buf, len, data_type, pages, page_num, false);
 
 	kernel_mem_free(pages, page_type, page_num * sizeof(struct page *));
 
 	return err;
 }
 EXPORT_SYMBOL(pin_mem_data_page);
+
+int pin_mem_data_page_writable(char *buf, size_t len, int data_type)
+{
+	int page_num = (((((u64)(buf) + len - 1) & PAGE_MASK) -
+			 ((u64)(buf)&PAGE_MASK)) >>
+			PAGE_SHIFT) +
+			   1;
+	int page_type;
+	int err;
+	struct page **pages = kernel_mem_alloc(page_num * sizeof(struct page *),
+						   &page_type, 1);
+
+	err = get_data_pages_internal(buf, len, data_type, pages, page_num, true);
+
+	kernel_mem_free(pages, page_type, page_num * sizeof(struct page *));
+
+	return err;
+}
+EXPORT_SYMBOL(pin_mem_data_page_writable);
 
 int put_mem_data_page(char *buf, size_t len, int data_type)
 {
@@ -1905,7 +1928,8 @@ int put_mem_data_page(char *buf, size_t len, int data_type)
 	struct page **pages = kernel_mem_alloc(page_num * sizeof(struct page *),
 					       &page_type, 1);
 
-	err = get_data_pages(buf, len, data_type, pages, page_num);
+	/* Use writable=true to match the most restrictive pin; safe if RO */
+	err = get_data_pages_internal(buf, len, data_type, pages, page_num, true);
 
 	if (err == 0) {
 		for (i = 0; i < page_num; i++) {
@@ -1944,7 +1968,8 @@ int register_teleport_DMA_buffer(Express_Status_Info *info, char *buf,
 
 	ensure_data_in_page(buf, len, data_type);
 
-	err = pin_mem_data_page(buf, len, data_type);
+	/* DMA buffers may be written by device later; pin with FOLL_WRITE. */
+	err = pin_mem_data_page_writable(buf, len, data_type);
 
 	if (err < 0) {
 		return err;
