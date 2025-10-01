@@ -21,6 +21,9 @@
 #define DEBUG_HEAD "express_touchscreen "
 
 #include <linux/teleport_express.h>
+
+#include "express_device.h"
+
 typedef struct Touchscreen_Prop
 {
     int count;
@@ -186,6 +189,25 @@ static void express_touchscreen_remove(void)
 	pr_debug(DEBUG_HEAD "express_keyboard_remove");
 }
 
+void handle_touchscreen_hotplug(int id)
+{
+	if (id >= static_prop.count) {
+		// only add at most one device
+		add_touchscreen_driver(NULL, static_prop.count);
+		static_prop.count++;
+	}
+}
+EXPORT_SYMBOL(handle_touchscreen_hotplug);
+
+void display_hotplug_notify(int id)
+{
+	handle_touchscreen_hotplug(id);
+	handle_keyboard_hotplug(id);
+
+	handle_display_hotplug(id);
+}
+EXPORT_SYMBOL(display_hotplug_notify);
+
 static void express_touchscreen_irq_handle(Express_Status_Info *info,
 					   int buf_index, int buf_len,
 					   void *private_data)
@@ -205,6 +227,11 @@ static void express_touchscreen_irq_handle(Express_Status_Info *info,
 		 dev_info->data->touch_x[0],
 		 dev_info->data->touch_y[0],
 		 dev_info->data->is_touched[0], buf_index, buf_len);
+
+	if (buf_index >= static_prop.count) {
+		display_hotplug_notify(buf_index);
+		return;
+	}
 
 	if (!dev_info->status_info.irq_enable) {
 		return;

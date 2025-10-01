@@ -21,6 +21,7 @@
 #define DEBUG_HEAD "express_keyboard "
 
 #include <linux/teleport_express.h>
+#include "express_device.h"
 
 #define MAX_KEY_CODE 249
 
@@ -158,6 +159,16 @@ static void express_keyboard_remove(void)
 {
 	pr_debug(DEBUG_HEAD "express_keyboard_remove");
 }
+
+void handle_keyboard_hotplug(int id)
+{
+	if (id >= express_keyboard_count) {
+		// only add at most one device
+		add_keyboard_driver(NULL, express_keyboard_count);
+		express_keyboard_count++;
+	}
+}
+EXPORT_SYMBOL(handle_keyboard_hotplug);
 
 static void express_keyboard_irq_handle(Express_Status_Info *info,
 					int buf_index, int buf_len,
