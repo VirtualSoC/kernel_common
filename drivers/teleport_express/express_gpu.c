@@ -11,11 +11,17 @@
 #include <linux/ioctl.h>
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
+#include <linux/kfifo.h>
+#include <linux/wait.h>
+#include <linux/list.h>
+#include <linux/poll.h>
 
 #define DEBUG_HEAD "express_gpu "
 // #define STD_DEBUG_LOG
 
 #include <linux/teleport_express.h>
+
+#include "express_device.h"
 
 typedef struct {
 	Express_Status_Info status_info;
@@ -25,7 +31,18 @@ typedef struct {
 	u64 unique_id;
 
 	u8 has_sent;
+	bool is_display;
+	bool closing;
+	struct kfifo event_fifo;
+	spinlock_t event_lock;
+	wait_queue_head_t event_wq;
+	struct list_head list;
 } Dev_File_Info;
+
+#define EXPRESS_DISPLAY_EVENT_FIFO_LEN 16
+
+static LIST_HEAD(express_display_clients);
+static DEFINE_SPINLOCK(express_display_clients_lock);
 
 #define IOC_MAGIC 0xE6
 
@@ -56,10 +73,42 @@ static int express_gpu_open(struct inode *inode, struct file *filp)
 	// 这里使用vmalloc来分配实际上比较浪费空间（因为它分配至少一个页面），但是为了为了与vrit_addr兼容的传递gbuffer_info，故而修改为一致的虚拟地址
 	// Dev_File_Info *file_info = kzalloc(sizeof(Dev_File_Info), GFP_KERNEL);
 	Dev_File_Info *file_info = vzalloc(sizeof(Dev_File_Info));
-	get_page(vmalloc_to_page(file_info));
+	struct page *page;
+
+	if (!file_info)
+		return -ENOMEM;
+
+	page = vmalloc_to_page(file_info);
+	if (!page) {
+		vfree(file_info);
+		return -ENOMEM;
+	}
+
+	get_page(page);
 
 	express_status_info_init(&(file_info->status_info),
 				 &express_gpu_driver);
+
+	file_info->is_display = (iminor(inode) == 1);
+	file_info->closing = false;
+	if (file_info->is_display) {
+		int ret;
+		spin_lock_init(&file_info->event_lock);
+		init_waitqueue_head(&file_info->event_wq);
+		INIT_LIST_HEAD(&file_info->list);
+		ret = kfifo_alloc(&file_info->event_fifo,
+				   EXPRESS_DISPLAY_EVENT_FIFO_LEN * sizeof(u64),
+				   GFP_KERNEL);
+		if (ret) {
+			put_page(page);
+			vfree(file_info);
+			return ret;
+		}
+
+		spin_lock(&express_display_clients_lock);
+		list_add_tail(&file_info->list, &express_display_clients);
+		spin_unlock(&express_display_clients_lock);
+	}
 
 	pr_debug(DEBUG_HEAD "file %llx open by %d %d", (u64)file_info,
 	       current->pid, current->tgid);
@@ -93,6 +142,62 @@ static ssize_t express_gpu_read(struct file *filp, char __user *buf, size_t len,
 	//暂时抛弃read
 
 	return len;
+}
+
+static ssize_t express_display_read(struct file *filp, char __user *buf,
+				     size_t len, loff_t *off)
+{
+	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
+	u64 display_id;
+	unsigned long flags;
+	int ret;
+
+	if (file_info == NULL || !file_info->is_display)
+		return -EINVAL;
+
+	if (len < sizeof(display_id))
+		return -EINVAL;
+
+	while (kfifo_is_empty(&file_info->event_fifo)) {
+		if (filp->f_flags & O_NONBLOCK)
+			return -EAGAIN;
+
+		ret = wait_event_interruptible(file_info->event_wq,
+					       !kfifo_is_empty(&file_info->event_fifo) ||
+					       file_info->closing);
+		if (ret)
+			return ret;
+
+		if (file_info->closing && kfifo_is_empty(&file_info->event_fifo))
+			return -EPIPE;
+	}
+
+	spin_lock_irqsave(&file_info->event_lock, flags);
+	ret = kfifo_out(&file_info->event_fifo, &display_id, 1);
+	spin_unlock_irqrestore(&file_info->event_lock, flags);
+	if (ret != 1)
+		return -EFAULT;
+
+	if (copy_to_user(buf, &display_id, sizeof(display_id)))
+		return -EFAULT;
+
+	return sizeof(display_id);
+}
+
+static __poll_t express_display_poll(struct file *filp,
+			       struct poll_table_struct *wait)
+{
+	Dev_File_Info *file_info = (Dev_File_Info *)(filp->private_data);
+
+	if (file_info == NULL || !file_info->is_display)
+		return POLLERR;
+
+	poll_wait(filp, &file_info->event_wq, wait);
+
+	if (file_info->closing)
+		return POLLHUP;
+
+	return kfifo_is_empty(&file_info->event_fifo) ? 0 : (POLLIN | POLLRDNORM);
 }
 
 static long express_gpu_ioctl(struct file *filp, unsigned int cmd,
@@ -291,6 +396,22 @@ static int express_gpu_release(struct inode *inode, struct file *filp)
 		return -EFAULT;
 	}
 
+	if (info->is_display) {
+		unsigned long flags;
+
+		spin_lock(&express_display_clients_lock);
+		if (!list_empty(&info->list))
+			list_del_init(&info->list);
+		spin_unlock(&express_display_clients_lock);
+
+		spin_lock_irqsave(&info->event_lock, flags);
+		info->closing = true;
+		spin_unlock_irqrestore(&info->event_lock, flags);
+		wake_up_interruptible(&info->event_wq);
+
+		kfifo_free(&info->event_fifo);
+	}
+
 	filp->private_data = NULL;
 
 	// 干脆等10s后释放，避免有调用还在host那边的情况
@@ -345,13 +466,34 @@ static struct file_operations gpu_fops = {
 static struct file_operations display_fops = {
 	.owner = THIS_MODULE,
 	.open = express_gpu_open,
-	.read = express_gpu_read,
+	.read = express_display_read,
 	.write = express_display_write,
 	.unlocked_ioctl = express_gpu_ioctl,
 	.compat_ioctl = express_gpu_compat_ioctl,
 	.llseek = no_llseek,
 	.release = express_gpu_release,
+	.poll = express_display_poll,
 };
+
+void handle_display_hotplug(u64 display_id)
+{
+	Dev_File_Info *info;
+	unsigned long flags;
+
+	spin_lock(&express_display_clients_lock);
+	list_for_each_entry(info, &express_display_clients, list) {
+		spin_lock_irqsave(&info->event_lock, flags);
+		if (kfifo_is_full(&info->event_fifo)) {
+			u64 tmp;
+			kfifo_out(&info->event_fifo, &tmp, 1);
+		}
+		kfifo_in(&info->event_fifo, &display_id, 1);
+		spin_unlock_irqrestore(&info->event_lock, flags);
+		wake_up_interruptible(&info->event_wq);
+	}
+	spin_unlock(&express_display_clients_lock);
+}
+EXPORT_SYMBOL(handle_display_hotplug);
 
 /**
  * @brief 初始化用于对外提供交互的字符设备
