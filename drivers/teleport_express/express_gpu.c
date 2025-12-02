@@ -39,7 +39,7 @@ typedef struct {
 	struct list_head list;
 } Dev_File_Info;
 
-#define EXPRESS_DISPLAY_EVENT_FIFO_LEN 16
+#define EXPRESS_DISPLAY_EVENT_FIFO_LEN 128
 
 static LIST_HEAD(express_display_clients);
 static DEFINE_SPINLOCK(express_display_clients_lock);
