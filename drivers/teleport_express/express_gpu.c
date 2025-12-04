@@ -173,9 +173,9 @@ static ssize_t express_display_read(struct file *filp, char __user *buf,
 	}
 
 	spin_lock_irqsave(&file_info->event_lock, flags);
-	ret = kfifo_out(&file_info->event_fifo, &display_id, 1);
+	ret = kfifo_out(&file_info->event_fifo, &display_id, sizeof(display_id));
 	spin_unlock_irqrestore(&file_info->event_lock, flags);
-	if (ret != 1)
+	if (ret != sizeof(display_id))
 		return -EFAULT;
 
 	if (copy_to_user(buf, &display_id, sizeof(display_id)))
@@ -485,9 +485,11 @@ void handle_display_hotplug(u64 display_id)
 		spin_lock_irqsave(&info->event_lock, flags);
 		if (kfifo_is_full(&info->event_fifo)) {
 			u64 tmp;
-			kfifo_out(&info->event_fifo, &tmp, 1);
+			kfifo_out(&info->event_fifo, &tmp, sizeof(tmp));
+			printk(DEBUG_HEAD
+			       "warning: display event fifo full, drop event %llx!", tmp);
 		}
-		kfifo_in(&info->event_fifo, &display_id, 1);
+		kfifo_in(&info->event_fifo, &display_id, sizeof(display_id));
 		spin_unlock_irqrestore(&info->event_lock, flags);
 		wake_up_interruptible(&info->event_wq);
 	}
