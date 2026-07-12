@@ -145,10 +145,12 @@ static void add_keyboard_driver(struct device *parent, int id)
 
 static void express_keyboard_init(struct device *parent)
 {
+	int i;
+
 	// at least one keyboard
 	add_keyboard_driver(parent, 0);
 
-	for (int i = 1; i < express_keyboard_count; i++) {
+	for (i = 1; i < express_keyboard_count; i++) {
 		add_keyboard_driver(parent, i);
 	}
 

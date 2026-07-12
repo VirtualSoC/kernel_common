@@ -174,10 +174,12 @@ static void add_touchscreen_driver(struct device *parent, int id)
  */
 static void express_touchscreen_init(struct device *parent)
 {
+	int i;
+
 	// at least one touchscreen
 	add_touchscreen_driver(parent, 0);
 
-	for (int i = 1; i < static_prop.count; i++) {
+	for (i = 1; i < static_prop.count; i++) {
 		add_touchscreen_driver(parent, i);
 	}
 
